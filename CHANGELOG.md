@@ -1,3 +1,10 @@
+## [1.28.3](https://github.com/BFH-JTF/doc-pouch/compare/v1.28.2...v1.28.3) (2026-11-30)
+
+
+### Bug Fixes
+
+* **ci:** repair corrupted env key in release workflow (Node 26) ([ec2ecdc](https://github.com/BFH-JTF/doc-pouch/commit/ec2ecdc67001828ff6a596d8901d0ccfd6b2d70b))
+
 ## [1.28.2](https://github.com/BFH-JTF/doc-pouch/compare/v1.28.1...v1.28.2) (2026-11-27)
 
 
