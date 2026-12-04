@@ -1,3 +1,9 @@
+## [1.28.4](https://github.com/BFH-JTF/doc-pouch/compare/v1.28.3...v1.28.4) (2026-12-04)
+
+### Bug Fixes
+
+* **csp:** serve the SPA document with its CSP nonce so Vuetify styles render ([002a4bb](https://github.com/BFH-JTF/doc-pouch/commit/002a4bb5ebc429e87556cbc80f3e7273002072f8))
+
 ## [1.28.3](https://github.com/BFH-JTF/doc-pouch/compare/v1.28.2...v1.28.3) (2026-11-30)
 
 
