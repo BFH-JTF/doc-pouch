@@ -15,6 +15,9 @@ export default class SchemaValidator {
     anonymousStructureSetSchema: ObjectSchema<object>;
     protectedStructureSetSchema: ObjectSchema<object>;
     anonymousStructureRemoveSchema: ObjectSchema<object>;
+    oidcClientCreationSchema: ObjectSchema<object>;
+    oidcClientUpdateSchema: ObjectSchema<object>;
+    oidcRegistrationTokenCreationSchema: ObjectSchema<object>;
     private logger: winston.Logger;
 
     constructor(logger: winston.Logger) {
@@ -153,6 +156,31 @@ export default class SchemaValidator {
             subType: number().required(),
         });
 
+        // Admin-managed OIDC applications. Clients are always public
+        // (token_endpoint_auth_method: 'none', PKCE); the server decides
+        // grant types/response types, so they are not user-supplied here.
+        // Redirect URI formats (https, or http on loopback) are checked
+        // separately in NetworkManager so the error message can name the
+        // offending URI.
+        this.oidcClientCreationSchema = object({
+            clientId: string().optional().matches(/^[a-zA-Z0-9._~-]{6,64}$/, 'clientId must be 6-64 characters and only contain letters, digits, ".", "_", "~" and "-"'),
+            clientName: string().optional().max(200),
+            redirectUris: array().of(string().required()).min(1).required(),
+            postLogoutRedirectUris: array().of(string().required()).optional(),
+            allowOfflineAccess: boolean().optional(),
+        });
+
+        this.oidcClientUpdateSchema = object({
+            clientName: string().optional().max(200),
+            redirectUris: array().of(string().required()).min(1).optional(),
+            postLogoutRedirectUris: array().of(string().required()).optional(),
+        });
+
+        this.oidcRegistrationTokenCreationSchema = object({
+            label: string().optional().max(100),
+            expiresInDays: number().optional().integer().min(1).max(3650),
+        });
+
         this.logger.debug('SchemaValidator initialized with schemas');
     }
 
@@ -201,6 +229,15 @@ export default class SchemaValidator {
                     abortEarly: false,
                     stripUnknown: true
                 });
+                break;
+            case "oidcClientCreation":
+                res = this.oidcClientCreationSchema.validateSync(userInput, {abortEarly: false, stripUnknown: true});
+                break;
+            case "oidcClientUpdate":
+                res = this.oidcClientUpdateSchema.validateSync(userInput, {abortEarly: false, stripUnknown: true});
+                break;
+            case "oidcRegistrationTokenCreation":
+                res = this.oidcRegistrationTokenCreationSchema.validateSync(userInput, {abortEarly: false, stripUnknown: true});
                 break;
             default:
                 const errorMsg = `Unknown schema template: ${template}`;

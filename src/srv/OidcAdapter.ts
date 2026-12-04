@@ -132,6 +132,31 @@ export function clearAllOidcData(): Promise<void> {
     });
 }
 
+/**
+ * Seeds an adapter-backed OIDC initial access token (RFC 7591) whose token
+ * value equals `tokenValue`. The record mirrors exactly what
+ * provider.InitialAccessToken.save() persists in opaque format
+ * ({iat, jti, kind}).
+ *
+ * Used at boot (NetworkManager) to bridge the legacy static
+ * OIDC_REGISTRATION_TOKEN env var into oidc-provider's adapter-backed
+ * `initialAccessToken: true` mode — and by the test setup to restore the
+ * bootstrap token after clearAllOidcData() wiped it.
+ */
+export async function seedInitialAccessToken(tokenValue: string): Promise<void> {
+    const adapter = new OidcAdapter('InitialAccessToken');
+    if (await adapter.find(tokenValue)) {
+        // Already present: keep the original record untouched so its
+        // creation timestamp stays stable across reboots.
+        return;
+    }
+    await adapter.upsert(tokenValue, {
+        iat: Math.floor(Date.now() / 1000),
+        jti: tokenValue,
+        kind: 'InitialAccessToken',
+    });
+}
+
 export default class OidcAdapter {
     constructor(private modelName: string) {
         getDatastore(modelName);
@@ -139,6 +164,45 @@ export default class OidcAdapter {
 
     private get datastore(): NedbInstance {
         return getDatastore(this.modelName);
+    }
+
+    /**
+     * Lists every record of this model. oidc-provider adapters have no
+     * enumeration concept of their own; the admin OIDC management endpoints
+     * (NetworkManager) need it to present the registered clients and
+     * registration tokens (e.g. the registered "applications").
+     */
+    listAll(): Promise<any[]> {
+        return new Promise((resolve, reject) => {
+            this.datastore.find({}, (err: Error | null, docs: any[]) => {
+                if (err) {
+                    dbg({event: 'adapter.listAll.error', model: this.modelName, err: err.message});
+                    reject(err);
+                } else {
+                    dbg({event: 'adapter.listAll', model: this.modelName, count: docs.length});
+                    resolve(docs);
+                }
+            });
+        });
+    }
+
+    /**
+     * Removes every record matching the query (multi: true) and returns the
+     * number of removed records. Used to e.g. revoke a client together with
+     * its RegistrationAccessToken records.
+     */
+    destroyByQuery(query: Record<string, unknown>): Promise<number> {
+        return new Promise((resolve, reject) => {
+            this.datastore.remove(query, {multi: true}, (err: Error | null, numRemoved: number) => {
+                if (err) {
+                    dbg({event: 'adapter.destroyByQuery.error', model: this.modelName, err: err.message});
+                    reject(err);
+                } else {
+                    dbg({event: 'adapter.destroyByQuery', model: this.modelName, numRemoved});
+                    resolve(numRemoved);
+                }
+            });
+        });
     }
 
     upsert(id: string, payload: any, expiresIn?: number): Promise<void> {

@@ -323,7 +323,7 @@ or in a `.env` file when running locally.
 | Variable                        | Description                                                                                                         | Default                                       |
 |---------------------------------|---------------------------------------------------------------------------------------------------------------------|-----------------------------------------------|
 | `OIDC_ISSUER`                   | Base URL of the OIDC provider.                                                                                      | `http://localhost:3030`                       |
-| `OIDC_REGISTRATION_TOKEN`       | Bearer token required for dynamic client registration (`POST /oidc/reg`). When unset (or blank), dynamic registration is **disabled**. | (none — registration disabled)                 |
+| `OIDC_REGISTRATION_TOKEN`       | Legacy bootstrap token for dynamic client registration (`POST /oidc/reg`). When set, it is seeded at startup as the default registration token (revocable in the admin UI). Admins can mint further registration tokens at any time; without any token, dynamic registration is closed. | (none — admin-minted tokens only)              |
 | `OIDC_REDIRECT_URI`             | Redirect URI for the built-in admin UI client. Leave unset to use the issuer root.                                  | `${OIDC_ISSUER}/`                             |
 | `OIDC_POST_LOGOUT_REDIRECT_URI` | Post-logout redirect URI for the built-in admin UI client. Falls back to `OIDC_REDIRECT_URI`.                       | `${OIDC_ISSUER}/`                             |
 | `OIDC_AUTO_CONSENT_CLIENTS`     | Comma-separated client IDs whose consent is granted silently (first-party apps only). All other clients are shown a consent screen. | `docpouch-admin-ui`                           |
@@ -589,7 +589,7 @@ The OIDC provider is mounted at `/oidc` and follows the standard OpenID Connect 
 | `POST /oidc/revocation` | Token revocation                                                 |
 | `POST /oidc/introspection` | RFC 7662 token introspection — a client may only introspect tokens issued to itself (#140) |
 | `POST /oidc/par`        | Pushed Authorization Requests                                    |
-| `POST /oidc/reg`        | Dynamic client registration (requires `OIDC_REGISTRATION_TOKEN`) |
+| `POST /oidc/reg`        | Dynamic client registration (requires a registration token — see below) |
 | `GET /oidc/reg/{id}`    | Read/update/delete a registered client                           |
 
 Resource servers that receive DocPouch access tokens can verify them via token introspection (RFC 7662):
@@ -611,6 +611,10 @@ In addition, the server exposes a few DocPouch-specific endpoints:
 
 - `GET /api/oidc-client-config` - returns the OIDC config for the built-in admin UI client
   (`{ configured, issuer, clientId, redirectUri, postLogoutRedirectUri, scope }`).
+- `GET /api/oidc-clients`, `POST /api/oidc-clients`, `GET/PATCH/DELETE /api/oidc-clients/{id}` - admin-managed
+  OIDC applications (list, register, update, revoke; see below).
+- `GET /api/oidc-registration-tokens`, `POST /api/oidc-registration-tokens`,
+  `DELETE /api/oidc-registration-tokens/{token}` - admin-managed dynamic registration tokens (see below).
 - `GET /.well-known/openid-configuration` - discovery document (proxied to the OIDC provider).
 - `GET /interaction/:uid` and `GET /interaction/:uid/details` - serve the login / consent / logout interaction
   pages that DocPouch hosts on behalf of the OIDC provider.
@@ -635,10 +639,18 @@ flow. Denying on that screen aborts the request with `access_denied`.
 
 ### Registering your own client
 
-External tools (or you, when integrating DocPouch into your own application) register their own client through
-dynamic client registration. You need an `OIDC_REGISTRATION_TOKEN` from the DocPouch administrator. If no
-token is configured, dynamic client registration is disabled. Note that clients registered this way always go
-through the user-facing consent screen described above.
+External tools (or you, when integrating DocPouch into your own application) have two ways to get registered:
+
+**Manual registration by an administrator.** Under `Menu → OIDC Applications`, administrators can register,
+review, update and revoke OIDC clients. Redirect URIs must use `https` (plain `http` is only allowed for
+loopback hosts such as `localhost`). This is the recommended path in most deployments — the integrator hands
+over the redirect URIs, the admin registers them, and no registration token ever changes hands.
+
+**Dynamic client registration (RFC 7591).** Alternatively, the integrator registers the client themselves using
+a *registration token* (an RFC 7591 initial access token) that the administrator minted for them. The legacy
+`OIDC_REGISTRATION_TOKEN` environment variable is honored as the default (bootstrap) token; without any token,
+dynamic registration stays closed. Note that clients registered this way always go through the user-facing
+consent screen described above.
 
 ```ts
 import DbPouchClient from 'docpouch-client';
