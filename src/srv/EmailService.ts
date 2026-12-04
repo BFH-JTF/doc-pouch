@@ -25,6 +25,48 @@ export function passwordInResponseAllowed(env: NodeJS.ProcessEnv = process.env):
     return env.PASSWORD_IN_RESPONSE === 'true';
 }
 
+/**
+ * #167: resolves the base URL used as the login link in welcome and
+ * password-reset emails.
+ *
+ * Priority:
+ * 1. `BASE_URL` — the operator-configured public URL.
+ * 2. The origin of `OIDC_ISSUER` — trusted configuration that must be
+ *    publicly reachable anyway, so usually the correct public URL even
+ *    when the issuer URL carries a path such as `/oidc`.
+ * 3. `http://localhost:<port>` — legacy default. A startup warning names
+ *    `BASE_URL` as the remedy when SMTP is configured and the URL
+ *    still resolves to a loopback address.
+ */
+export function resolveEmailBaseUrl(env: NodeJS.ProcessEnv = process.env, port: number = 3030): string {
+    const configured = env.BASE_URL?.trim().replace(/\/+$/, '');
+    if (configured) {
+        return configured;
+    }
+    const issuer = env.OIDC_ISSUER?.trim();
+    if (issuer) {
+        try {
+            return new URL(issuer).origin;
+        } catch {
+            // Unparseable issuer: not usable as an email link base.
+        }
+    }
+    return `http://localhost:${port}`;
+}
+
+/**
+ * #167: detects URLs that only resolve on the server itself, i.e. when
+ * the emails would tell recipients to log in at a loopback address.
+ */
+export function isLoopbackEmailBaseUrl(baseUrl: string): boolean {
+    try {
+        const {hostname} = new URL(baseUrl);
+        return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(hostname);
+    } catch {
+        return false;
+    }
+}
+
 export default class EmailService {
     private transporter: Transporter | null = null;
     private readonly fromAddress: string;

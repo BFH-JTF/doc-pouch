@@ -81,6 +81,50 @@ describe('Security hardening backlog (#119)', () => {
         });
     });
 
+    describe("CSP 'upgrade-insecure-requests' on plain-HTTP responses (#164)", () => {
+        const originalEnv = process.env.CSP_UPGRADE_INSECURE_REQUESTS;
+
+        afterEach(() => {
+            // The middleware resolves per request, so the override takes
+            // effect live and is restored after each test.
+            if (originalEnv === undefined) {
+                delete process.env.CSP_UPGRADE_INSECURE_REQUESTS;
+            } else {
+                process.env.CSP_UPGRADE_INSECURE_REQUESTS = originalEnv;
+            }
+        });
+
+        test('plain-HTTP responses do not carry the directive', async () => {
+            // The test server serves over plain HTTP and runs with
+            // NODE_ENV=test: without a TLS deployment the directive must
+            // never be sent, or the browser upgrades every subresource to
+            // https:// and the SPA/API break (#164).
+            const response = await request(server).get('/');
+            expect(response.status).toBe(200);
+            const csp = response.headers['content-security-policy'];
+            expect(csp).toBeDefined();
+            expect(csp).not.toContain('upgrade-insecure-requests');
+        });
+
+        test("the operator can force the directive on via CSP_UPGRADE_INSECURE_REQUESTS='true'", async () => {
+            process.env.CSP_UPGRADE_INSECURE_REQUESTS = 'true';
+            const response = await request(server).get('/');
+            expect(response.status).toBe(200);
+            const csp = response.headers['content-security-policy'];
+            expect(csp).toBeDefined();
+            expect(csp).toContain('upgrade-insecure-requests');
+        });
+
+        test("the explicit override 'false' keeps the directive off", async () => {
+            process.env.CSP_UPGRADE_INSECURE_REQUESTS = 'false';
+            const response = await request(server).get('/');
+            expect(response.status).toBe(200);
+            const csp = response.headers['content-security-policy'];
+            expect(csp).toBeDefined();
+            expect(csp).not.toContain('upgrade-insecure-requests');
+        });
+    });
+
     describe('/oidc/static mount restriction', () => {
         test('serves the login-page logo', async () => {
             const response = await request(server).get('/oidc/static/docPouch.png');
