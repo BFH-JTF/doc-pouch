@@ -295,6 +295,7 @@ or in a `.env` file when running locally.
 
 | Variable      | Description                                                                                              | Default                        |
 |---------------|----------------------------------------------------------------------------------------------------------|--------------------------------|
+| `BASE_URL`    | Public URL sent as the login link in welcome/password-reset emails. Defaults to the `OIDC_ISSUER` origin; falls back to `http://localhost:<PORT>`. | *(OIDC_ISSUER origin)*         |
 | `SMTP_HOST`   | SMTP server host. If unset, email delivery is disabled; generated passwords are then **refused** unless `PASSWORD_IN_RESPONSE=true`. | *(disabled)* |
 | `SMTP_PORT`   | SMTP server port.                                                                                        | `587`                          |
 | `SMTP_SECURE` | Set to `true` for implicit TLS (typically port `465`); `false` uses STARTTLS on a plaintext connection.  | `false`                        |

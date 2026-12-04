@@ -5,7 +5,7 @@
 import 'dotenv/config';
 import NetworkManager from "./NetworkManager.js";
 import NeDbWrapper, {type INeDbOptions} from "./NeDbWrapper.js";
-import EmailService, {type SmtpConfig} from "./EmailService.js";
+import EmailService, {type SmtpConfig, resolveEmailBaseUrl, isLoopbackEmailBaseUrl} from "./EmailService.js";
 import winston from "winston";
 import fs from "fs";
 import {checkForUpdates} from "./updateChecker.js";
@@ -101,7 +101,16 @@ const smtpConfig: SmtpConfig | null = process.env.SMTP_HOST
     }
     : null;
 
-const baseUrl = process.env.BASE_URL || `http://localhost:${PORT}`;
+// #167: the emails carry the login URL. Prefer the configured BASE_URL,
+// fall back to the OIDC issuer origin, and warn when SMTP is configured
+// but the URL would only resolve on the server itself.
+const baseUrl = resolveEmailBaseUrl(process.env, PORT);
+if (smtpConfig && isLoopbackEmailBaseUrl(baseUrl)) {
+    winstonLogger.warn(
+        `Welcome and password-reset emails will contain the login URL ${baseUrl}, which recipients cannot open. `
+        + `Set BASE_URL (or OIDC_ISSUER) to the publicly reachable URL.`
+    );
+}
 const emailService = new EmailService(smtpConfig, winstonLogger, baseUrl);
 
 dataManager.waitForInitialization().then(() => {
