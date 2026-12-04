@@ -1,3 +1,14 @@
+# [1.29.0](https://github.com/BFH-JTF/doc-pouch/compare/v1.28.5...v1.29.0) (2026-12-04)
+
+### Bug Fixes
+
+* **oidc:** construct admin OIDC route limiters with direct rateLimit calls ([79dde68](https://github.com/BFH-JTF/doc-pouch/commit/79dde68af772fb5337d50334db514c1c688fba68)), closes [#128-135](https://github.com/BFH-JTF/doc-pouch/issues/128-135)
+* **oidc:** rate-limit admin OIDC routes before authentication ([1b12dec](https://github.com/BFH-JTF/doc-pouch/commit/1b12dec9cafaf182186cc181d23d597f2ef659b6)), closes [#118-127](https://github.com/BFH-JTF/doc-pouch/issues/118-127)
+
+### Features
+
+* **oidc:** admin-managed OIDC clients and registration tokens ([e281833](https://github.com/BFH-JTF/doc-pouch/commit/e281833cedc7b2389297c748b79a47b5a6db5287)), closes [#107](https://github.com/BFH-JTF/doc-pouch/issues/107)
+
 ## [1.28.5](https://github.com/BFH-JTF/doc-pouch/compare/v1.28.4...v1.28.5) (2026-12-04)
 
 ### Bug Fixes
