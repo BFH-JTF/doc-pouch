@@ -208,6 +208,41 @@ const OIDC_SCOPE_DESCRIPTIONS: Record<string, string> = {
     offline_access: 'Keep access while you are offline (refresh tokens)',
 };
 
+/**
+ * Resolves whether the CSP should carry the 'upgrade-insecure-requests'
+ * directive (#164).
+ *
+ * - `NODE_ENV=production` alone is not evidence that the deployment
+ *   terminates TLS: Docker images always run with NODE_ENV=production but
+ *   are frequently exposed over plain HTTP. With the directive sent on an
+ *   HTTP document the browser upgrades every subresource and API request
+ *   to https:// on a port where nothing listens with TLS, and the admin UI
+ *   and API become unusable.
+ * - The OIDC issuer is trusted configuration that must be reachable,
+ *   so its scheme is used as deployment-level TLS evidence: only a
+ *   production instance with an `https://` OIDC_ISSUER gets the directive.
+ * - `CSP_UPGRADE_INSECURE_REQUESTS=true`/`=false` forces the directive on
+ *   or off for deployments where the issuer scheme does not reflect the
+ *   serving scheme (e.g. hybrid or reverse-proxy setups).
+ */
+export function cspShouldUpgradeInsecureRequests(env: NodeJS.ProcessEnv = process.env): boolean {
+    const configured = env.CSP_UPGRADE_INSECURE_REQUESTS?.trim().toLowerCase();
+    if (configured === 'true') {
+        return true;
+    }
+    if (configured === 'false') {
+        return false;
+    }
+    if (env.NODE_ENV !== 'production') {
+        return false;
+    }
+    try {
+        return new URL(env.OIDC_ISSUER || '').protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
 export function cspMiddleware(req: Request, res: Response, next: NextFunction) {
     const nonce = crypto.randomBytes(16).toString('base64');
     res.locals.nonce = nonce;
@@ -225,7 +260,7 @@ export function cspMiddleware(req: Request, res: Response, next: NextFunction) {
         "object-src 'none'",
         "base-uri 'self'",
         "frame-ancestors 'none'",
-        ...(process.env.NODE_ENV === 'production' ? ["upgrade-insecure-requests"] : []),
+        ...(cspShouldUpgradeInsecureRequests() ? ["upgrade-insecure-requests"] : []),
     ].join('; ');
 
     res.setHeader('Content-Security-Policy', csp);

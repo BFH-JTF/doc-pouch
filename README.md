@@ -280,7 +280,7 @@ or in a `.env` file when running locally.
 | `MEMORY_ONLY` | Set to `true` to use an in-memory database (data will be lost on restart).                           | `false`       |
 | `PREFIX`      | Prefix for database filenames.                                                                       | `docpouch-`   |
 | `LOG_LEVEL`   | Application log level. One of `debug`, `info`, `warn`, `error`.                                      | `info`        |
-| `NODE_ENV`    | Node environment. When set to `production`, the server enforces secure OIDC cookies and CSP upgrade. | `development` |
+| `NODE_ENV`    | Node environment. When set to `production`, the server enforces secure OIDC cookies and requires `JWT_SECRET`/`OIDC_COOKIE_KEY`; the CSP `upgrade-insecure-requests` directive is sent when the OIDC issuer uses HTTPS (see `CSP_UPGRADE_INSECURE_REQUESTS`). | `development` |
 
 #### Security Configuration
 
@@ -289,6 +289,7 @@ or in a `.env` file when running locally.
 | `JWT_SECRET`      | Secret key used to sign JWT tokens. **Required in production** (`NODE_ENV=production` refuses to start without it). Unset in development: a random per-process secret is used. | *(random per-process)*             |
 | `SESSION_TIMEOUT` | Session timeout for JWT tokens and OIDC sessions. Accepts duration strings like `24h`, `8h`, `30m`, `7d`. | `24h`                              |
 | `ADMIN_INITIAL_PASSWORD` | Password for the `admin` account created on the first start (empty database). When unset, a strong random password is generated and printed once to the console. | *(random, printed once)*           |
+| `CSP_UPGRADE_INSECURE_REQUESTS` | Controls the CSP `upgrade-insecure-requests` directive. Default: sent only when `NODE_ENV=production` **and** `OIDC_ISSUER` uses `https://`. Set `true` to force it on, `false` to force it off (plain-HTTP deployments where the directive breaks the admin UI, #164). | *(auto: production + HTTPS issuer)* |
 
 #### Email Configuration (SMTP)
 
