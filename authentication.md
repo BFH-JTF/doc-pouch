@@ -190,7 +190,9 @@ Authorization: Bearer <user_token>
 
 ### Step 1: Register Your Client
 
-Requires a registration token (contact admin for `OIDC_REGISTRATION_TOKEN`):
+There are two ways to register a client:
+
+**a) Dynamic client registration (RFC 7591).** Requires a registration token (contact the admin for a token):
 
 ```bash
 curl -X POST http://localhost:3030/oidc/reg \
@@ -237,6 +239,43 @@ do anything to provision it; it is created automatically the first time the serv
 
 You can read, update, or delete your own registration later through `GET/PUT/DELETE /oidc/reg/{clientId}` using
 the returned `registration_access_token`.
+
+**b) Manual registration by an administrator.** Ask an admin to register the application for you, either in the
+admin UI (`Menu → OIDC Applications`) or through the admin API:
+
+```bash
+curl -X POST http://localhost:3030/api/oidc-clients \
+  -H "Authorization: Bearer YOUR_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "clientName": "My App",
+    "redirectUris": ["http://localhost:8080/callback"],
+    "postLogoutRedirectUris": ["http://localhost:8080/"],
+    "allowOfflineAccess": true
+  }'
+```
+
+`clientId` is optional (a random one is generated when omitted). Administrators can list applications
+(`GET /api/oidc-clients`), rename them or replace their redirect URI lists (`PATCH /api/oidc-clients/{id}`) and
+revoke them (`DELETE /api/oidc-clients/{id}` — deleting a client revokes future sign-ins and its registration
+access token). Redirect URIs must use `https`, except on loopback hosts (`localhost`, `127.0.0.1`, `::1`), where
+plain `http` is accepted. All of these operations require administrator privileges.
+
+**Registration tokens (RFC 7591 initial access tokens).** Administrators can also mint and revoke registration
+tokens in the admin UI (`OIDC Applications → Registration Tokens`) or through the API:
+
+```bash
+curl -X POST http://localhost:3030/api/oidc-registration-tokens \
+  -H "Authorization: Bearer YOUR_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"label": "toolchain-integration", "expiresInDays": 30}'
+```
+
+The full token value is returned exactly once; later listings only show a masked value. A token without an
+expiry never expires. `DELETE /api/oidc-registration-tokens/{token}` revokes a token immediately. When
+`OIDC_REGISTRATION_TOKEN` is set in the environment, it appears in the listing flagged as *bootstrap*: it is
+re-created on every restart as long as the env var remains set, so removing it permanently also requires
+unsetting the variable.
 
 ### Step 2: Initiate Authorization Flow
 
@@ -411,7 +450,7 @@ whether `name` and `email` are included in the `/oidc/userinfo` user info endpoi
 
 | Variable                        | Description                                                                                           | Default                                          |
 |---------------------------------|-------------------------------------------------------------------------------------------------------|--------------------------------------------------|
-| `OIDC_REGISTRATION_TOKEN`       | Bearer token for dynamic client registration. When unset (or blank), dynamic registration is disabled. | (none — registration disabled)                  |
+| `OIDC_REGISTRATION_TOKEN`       | Legacy bootstrap token for dynamic client registration. When set, it is seeded as the default registration token at startup (listed and revocable in the admin UI / at `GET /api/oidc-registration-tokens`). When unset (or blank), dynamic registration is still possible with tokens minted by an administrator, and otherwise closed. | (none — admin-minted tokens only)                |
 | `OIDC_ISSUER`                   | Base URL of the OIDC provider.                                                                        | `http://localhost:3030`                          |
 | `OIDC_REDIRECT_URI`             | Default redirect URI for the built-in admin UI client.                                                | `${OIDC_ISSUER}/`                                |
 | `OIDC_POST_LOGOUT_REDIRECT_URI` | Default post-logout redirect URI for the built-in admin UI client. Falls back to `OIDC_REDIRECT_URI`. | `${OIDC_ISSUER}/`                                |
