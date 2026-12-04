@@ -865,6 +865,42 @@ export default class NetworkManager {
         // (It previously ran after express.static, so static/SPA responses
         // shipped without any CSP header.)
         this.expressApp.use(cspMiddleware);
+
+        // The SPA document is served with the per-request CSP nonce embedded
+        // as a <meta name="csp-nonce"> tag. The CSP's style-src only allows
+        // styles carrying that nonce ('self' 'nonce-…', no 'unsafe-inline'),
+        // and Vuetify injects its theme stylesheet at runtime as an inline
+        // <style> element — it must stamp the document's nonce onto that tag
+        // or the browser refuses to apply it. Without this pass-through every
+        // theme colour and most metrics disappear from the UI (regression
+        // introduced in 1.27.1 when the CSP started being sent for SPA
+        // responses). The frontend reads the meta tag in main.ts and configures
+        // Vuetify's cspNonce option with it.
+        let vueIndexTemplate: string | null = null;
+        const sendVueIndex = (res: Response): void => {
+            if (vueIndexTemplate === null) {
+                try {
+                    vueIndexTemplate = fs.readFileSync(path.join(vuePath, 'index.html'), 'utf8');
+                } catch {
+                    vueIndexTemplate = null;
+                    res.status(503).json({error: 'Frontend build not available'});
+                    return;
+                }
+            }
+            const nonce = typeof res.locals.nonce === 'string' ? res.locals.nonce : '';
+            // The nonce is base64 from crypto.randomBytes, not user input, but
+            // this keeps the injected attribute well-formed regardless.
+            const safeNonce = nonce.replace(/[^A-Za-z0-9+/=]/g, '');
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
+            res.send(vueIndexTemplate.replace('<head>',
+                `<head>\n    <meta name="csp-nonce" content="${safeNonce}">`));
+        };
+        // Intercept the document routes before express.static so they go
+        // through sendVueIndex; the static middleware keeps serving assets.
+        this.expressApp.get('/', (req, res) => sendVueIndex(res));
+        this.expressApp.get('/index.html', (req, res) => sendVueIndex(res));
+
         this.expressApp.use(express.static(vuePath, {
             setHeaders: (res, filePath) => {
                 if (filePath.endsWith('index.html')) {
@@ -2474,10 +2510,10 @@ export default class NetworkManager {
             this.logger.info('MCP server disabled by MCP_ENABLED=false');
         }
 
-        this.expressApp.use((req, res, next) => {
-            // For all other routes, serve the index.html file
-            res.setHeader('Cache-Control', 'no-cache');
-            res.sendFile(path.join(vuePath, 'index.html'));
+        this.expressApp.use((req, res) => {
+            // For all other routes (e.g. /reset-password), serve the index.html
+            // document with the injected CSP nonce.
+            sendVueIndex(res);
         });
 
         // Error handling middleware for the app (#117). Express error
