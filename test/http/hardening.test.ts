@@ -55,6 +55,30 @@ describe('Security hardening backlog (#119)', () => {
             const response = await request(server).get('/users/whoami');
             expect(response.headers['content-security-policy']).toBeDefined();
         });
+
+        test('the SPA document carries the CSP nonce as a csp-nonce meta tag', async () => {
+            // Vuetify injects its theme stylesheet as an inline <style> at
+            // runtime; with style-src 'self' 'nonce-…' the browser only
+            // applies it when the tag carries the document's nonce. The
+            // backend embeds that nonce into the served index.html so the
+            // frontend can hand it to Vuetify's cspNonce option. If the meta
+            // tag goes missing or drifts from the header nonce, the UI loses
+            // all colours (the 1.27.1 regression).
+            const response = await request(server).get('/');
+            expect(response.status).toBe(200);
+            const csp = response.headers['content-security-policy'] as string;
+            const headerNonce = csp.match(/style-src 'self' 'nonce-([^']+)'/)?.[1];
+            expect(headerNonce).toBeTruthy();
+            const metaNonce = response.text.match(/<meta name="csp-nonce" content="([^"]+)">/)?.[1];
+            expect(metaNonce).toBeTruthy();
+            expect(metaNonce).toBe(headerNonce);
+        });
+
+        test('SPA fallbacks (e.g. /reset-password) also carry the nonce meta tag', async () => {
+            const response = await request(server).get('/reset-password');
+            expect(response.status).toBe(200);
+            expect(response.text).toContain('name="csp-nonce"');
+        });
     });
 
     describe('/oidc/static mount restriction', () => {
