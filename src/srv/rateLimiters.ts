@@ -1,4 +1,4 @@
-import rateLimit, {ipKeyGenerator} from 'express-rate-limit';
+import {rateLimit, ipKeyGenerator} from 'express-rate-limit';
 import type {Request} from 'express';
 import {parseDurationToSeconds} from './webTokenStuff.js';
 
