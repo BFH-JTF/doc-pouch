@@ -1,3 +1,10 @@
+## [1.28.5](https://github.com/BFH-JTF/doc-pouch/compare/v1.28.4...v1.28.5) (2026-12-04)
+
+### Bug Fixes
+
+* **csp:** only send 'upgrade-insecure-requests' when TLS is actually configured ([d46141f](https://github.com/BFH-JTF/doc-pouch/commit/d46141f2807d031703f9126fcbce0e9387df2991)), closes [106-#119](https://github.com/106-/issues/119) [BFH-JTF/doc-pouch#164](https://github.com/BFH-JTF/doc-pouch/issues/164)
+* **email:** resolve the login URL from BASE_URL / OIDC_ISSUER instead of hardcoding localhost ([1367140](https://github.com/BFH-JTF/doc-pouch/commit/13671406c8427c181633b90c33645e5fe6093f82)), closes [BFH-JTF/doc-pouch#167](https://github.com/BFH-JTF/doc-pouch/issues/167)
+
 ## [1.28.4](https://github.com/BFH-JTF/doc-pouch/compare/v1.28.3...v1.28.4) (2026-12-04)
 
 ### Bug Fixes
