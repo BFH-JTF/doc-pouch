@@ -2,7 +2,7 @@ import {Server} from 'http';
 import NetworkManager from '../../src/srv/NetworkManager.js';
 import NeDbWrapper from '../../src/srv/NeDbWrapper.js';
 import EmailService from '../../src/srv/EmailService.js';
-import {clearAllOidcData, initOidcDatabases, closeOidcDatabases} from '../../src/srv/OidcAdapter.js';
+import {clearAllOidcData, initOidcDatabases, closeOidcDatabases, seedInitialAccessToken} from '../../src/srv/OidcAdapter.js';
 import winston from 'winston';
 import {Writable} from 'stream';
 import type {I_CorsOption} from '../../src/types.js';
@@ -300,8 +300,15 @@ export async function setupOidcTestServer() {
 /**
  * Wipes the OIDC state (sessions, grants, dynamic clients, etc.) without
  * tearing down the server. The static admin UI client is re-seeded by the
- * OIDC provider on the next call to `/api/oidc-client-config`.
+ * OIDC provider on the next call to `/api/oidc-client-config`. The bootstrap
+ * dynamic-registration token (oidc-provider runs in adapter-backed
+ * initialAccessToken mode) is restored right away so `POST /oidc/reg` keeps
+ * accepting it, exactly as the Server does at startup.
  */
 export async function cleanupOidcState(): Promise<void> {
     await clearAllOidcData();
+    const bootstrapToken = process.env.OIDC_REGISTRATION_TOKEN?.trim();
+    if (bootstrapToken) {
+        await seedInitialAccessToken(bootstrapToken);
+    }
 }

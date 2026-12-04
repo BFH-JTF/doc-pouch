@@ -25,7 +25,7 @@ import { ZipArchive } from "archiver";
 import AdmZip from "adm-zip";
 import {getCachedUpdateResult} from "./updateChecker.js";
 import * as oidc from "oidc-provider";
-import OidcAdapter from "./OidcAdapter.js";
+import OidcAdapter, {seedInitialAccessToken} from "./OidcAdapter.js";
 import type {I_CorsOption} from "../types.ts";
 import {authenticateRequest} from "./mcp/auth.js";
 import McpManager from "./mcp/McpManager.js";
@@ -232,6 +232,75 @@ export function cspMiddleware(req: Request, res: Response, next: NextFunction) {
     next();
 }
 
+// ---------------------------------------------------------------------------
+// Admin OIDC management helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Validates a user-supplied redirect / post-logout URI list for the admin
+ * OIDC endpoints: every entry must be a valid absolute URL using https —
+ * except on loopback hosts (localhost, 127.0.0.1, ::1, *.localhost), where
+ * plain http is accepted too, matching what local development and the test
+ * setup use. Returns the error message for the first offending URI, or null
+ * when the list is acceptable.
+ */
+function validateOidcUriList(uris: string[]): string | null {
+    for (const uri of uris) {
+        let parsed: URL;
+        try {
+            parsed = new URL(uri);
+        } catch {
+            return `Invalid redirect URI: '${uri}' is not a valid absolute URL`;
+        }
+        const host = parsed.hostname.toLowerCase();
+        const loopback = host === 'localhost'
+            || host === '127.0.0.1'
+            || host === '::1'
+            || host === '[::1]'
+            || host.endsWith('.localhost');
+        if (parsed.protocol === 'https:') continue;
+        if (parsed.protocol === 'http:' && loopback) continue;
+        return `Invalid redirect URI: '${uri}' must use https (plain http is only allowed for loopback hosts such as localhost)`;
+    }
+    return null;
+}
+
+/** Masks a token value for listings: enough context to recognize it, not enough to use it. */
+function maskToken(token: string): string {
+    if (token.length <= 12) {
+        return `…${token.slice(-2)}`;
+    }
+    return `${token.slice(0, 8)}…${token.slice(-4)}`;
+}
+
+/** Response shape for the admin OIDC client listing (snake_case → camelCase, no internals). */
+function summarizeOidcClient(record: any) {
+    return {
+        clientId: record?.client_id ?? record?._id,
+        clientName: record?.client_name ?? '',
+        redirectUris: record?.redirect_uris ?? [],
+        postLogoutRedirectUris: record?.post_logout_redirect_uris ?? [],
+        tokenEndpointAuthMethod: record?.token_endpoint_auth_method,
+        allowedScopes: record?.allowed_scopes,
+        createdAt: record?.client_id_issued_at,
+        builtin: (record?.client_id ?? record?._id) === 'docpouch-admin-ui',
+    };
+}
+
+/** Response shape for the admin registration-token listing (value masked). */
+function summarizeRegistrationToken(record: any) {
+    const token: string = record?.jti ?? record?._id ?? '';
+    return {
+        token: maskToken(token),
+        label: record?.label,
+        // The provider stores epoch seconds; the adapter may add an
+        // `expiresAt` wall-clock millisecond stamp alongside.
+        createdAt: record?.iat !== undefined ? record.iat * 1000 : undefined,
+        expiresAt: record?.expiresAt ?? (record?.exp ? record.exp * 1000 : undefined),
+        bootstrap: token === process.env.OIDC_REGISTRATION_TOKEN?.trim(),
+    };
+}
+
 export default class NetworkManager {
     corsOptions: any;
     port: number;
@@ -244,7 +313,14 @@ export default class NetworkManager {
     oidcProvider: any
     private readonly anonymousDocumentsEnabled: boolean;
     private readonly autoConsentClientIds: Set<string>;
-    private readonly dynamicRegistrationEnabled: boolean;
+    /**
+     * Legacy bootstrap dynamic-registration token (OIDC_REGISTRATION_TOKEN)
+     * when configured — seeded into the OIDC adapter as an InitialAccessToken
+     * record at startup. Absent when the env var is unset or blank, in which
+     * case dynamic registration is only possible with tokens minted through
+     * the admin API. See the registration feature config and #107.
+     */
+    private readonly bootstrapRegistrationToken?: string;
     private mcpManager?: McpManager;
     emailService: EmailService;
 
@@ -273,14 +349,21 @@ export default class NetworkManager {
                 .map(entry => entry.trim())
                 .filter(entry => entry.length > 0)
         );
-        // #107: when OIDC_REGISTRATION_TOKEN is unset (or blank), dynamic
-        // client registration fails closed. oidc-provider treats an undefined
-        // initialAccessToken as "no authentication required", which would
-        // leave POST /oidc/reg open to anyone.
-        const registrationToken = process.env.OIDC_REGISTRATION_TOKEN?.trim();
-        this.dynamicRegistrationEnabled = registrationToken !== undefined && registrationToken.length > 0;
-        if (!this.dynamicRegistrationEnabled) {
-            this.logger.warn('OIDC_REGISTRATION_TOKEN is not set; dynamic client registration is disabled.');
+        // #107: when OIDC_REGISTRATION_TOKEN is set, it is seeded into the
+        // OIDC adapter at startup as the legacy "bootstrap" initial access
+        // token (seedInitialAccessToken) so the documented behavior
+        // of the env var is preserved. oidc-provider runs the registration
+        // endpoint in adapter-backed mode (initialAccessToken: true): every
+        // POST /oidc/reg must present a valid InitialAccessToken record —
+        // either the bootstrap token, or one minted via the admin API
+        // (/api/oidc-registration-tokens). With neither present the endpoint
+        // fails closed (401), which is the #107 invariant. The previous
+        // static-string mode had to go: it could not coexist with
+        // admin-minted tokens.
+        const registrationToken = process.env.OIDC_REGISTRATION_TOKEN?.trim() ?? '';
+        this.bootstrapRegistrationToken = registrationToken.length > 0 ? registrationToken : undefined;
+        if (!this.bootstrapRegistrationToken) {
+            this.logger.warn('OIDC_REGISTRATION_TOKEN is not set; dynamic client registration is only possible with tokens minted by an administrator.');
         }
         this.validator = new SchemaValidator(logger);
         this.emailService = emailService;
@@ -610,16 +693,19 @@ export default class NetworkManager {
                     allowedPolicy: async (ctx, client, token) => token.clientId === client.clientId,
                 },
                 registration: {
-                    // #107: registration is only enabled when a registration
-                    // token is configured; see dynamicRegistrationEnabled.
-                    enabled: this.dynamicRegistrationEnabled,
-                    initialAccessToken: this.dynamicRegistrationEnabled ? registrationToken : undefined,
+                    // #107: adapter-backed initial access tokens. Every
+                    // POST /oidc/reg must present a valid InitialAccessToken
+                    // record (bootstrap token seeded from
+                    // OIDC_REGISTRATION_TOKEN, or an admin-minted token);
+                    // with none stored the endpoint fails closed (401).
+                    enabled: true,
+                    initialAccessToken: true,
                     issueRegistrationAccessToken: true,
                     secretFactory: (ctx) => {
                         return crypto.randomBytes(64).toString('base64url');
                     }
                 },
-                registrationManagement: {enabled: this.dynamicRegistrationEnabled, rotateRegistrationAccessToken: false},
+                registrationManagement: {enabled: true, rotateRegistrationAccessToken: false},
             },
             // Additional configuration for proper logout handling
             clients: [
@@ -721,6 +807,17 @@ export default class NetworkManager {
         // Configure trusted headers for proxy
         this.oidcProvider.app.proxy = true;
         this.oidcProvider.app.keys = oidcCookieKeys;
+
+        // #107: seed the legacy bootstrap registration token (if the
+        // env var is set) so POST /oidc/reg keeps accepting it. The seed is
+        // asynchronous but deterministic: an existing record is kept as-is,
+        // and the insert completes long before the first request is served.
+        if (this.bootstrapRegistrationToken) {
+            seedInitialAccessToken(this.bootstrapRegistrationToken)
+                .catch((err: Error) => {
+                    this.logger.error(`Failed to seed the bootstrap OIDC registration token: ${err.message}`);
+                });
+        }
 
         this.webServer = this.expressApp.listen(this.port, () => {
             const networkInterfaces = os.networkInterfaces();
@@ -1773,6 +1870,328 @@ export default class NetworkManager {
                 }
                 await this.dataManager.apiKeys.deleteApiKey(req.params.keyId, key.userId);
                 res.status(200).json({message: "API key revoked"});
+            } catch (error: any) {
+                res.status(500).json({error: 'Internal server error'});
+            }
+        });
+
+        // ------------------------------------------------------------------
+        // Admin: OIDC application (client) management.
+        //
+        // Every route below is authenticated (JWT / OIDC / API key) and
+        // restricted to administrators, following the /api-keys/admin
+        // pattern. These endpoints complement RFC 7591 dynamic registration:
+        // admins can pre-register clients so application developers never
+        // need the shared registration token, review everything that self
+        // registered, and revoke clients without touching the OIDC store
+        // files by hand.
+        // ------------------------------------------------------------------
+
+        // Admin: list all registered OIDC clients
+        this.expressApp.get("/api/oidc-clients", this.authenticate, apiRateLimiter, async (req, res) => {
+            try {
+                const isAdmin = await this.dataManager.isAdmin(req.userid);
+                if (!isAdmin) {
+                    res.status(401).json({error: "Not authorized"});
+                    return;
+                }
+                const records = await new OidcAdapter('Client').listAll();
+                res.status(200).json(records.map(summarizeOidcClient));
+            } catch (error: any) {
+                res.status(500).json({error: 'Internal server error'});
+            }
+        });
+
+        // Admin: manually register an OIDC client (public clients only —
+        // PKCE; token_endpoint_auth_method: 'none', the same profile every
+        // dynamically registered client gets).
+        this.expressApp.post("/api/oidc-clients", this.authenticate, writeRateLimiter, async (req, res) => {
+            try {
+                const isAdmin = await this.dataManager.isAdmin(req.userid);
+                if (!isAdmin) {
+                    res.status(401).json({error: "Not authorized"});
+                    return;
+                }
+                const input = this.validator.getValidatedObject("oidcClientCreation", req.body ?? {});
+                if (input === false) {
+                    res.status(400).json({error: "Invalid OIDC client payload"});
+                    return;
+                }
+
+                const redirectUris: string[] = (input as any).redirectUris;
+                const uriError = validateOidcUriList(redirectUris);
+                if (uriError) {
+                    res.status(400).json({error: uriError});
+                    return;
+                }
+                const postLogoutRedirectUris: string[] | undefined = (input as any).postLogoutRedirectUris;
+                if (postLogoutRedirectUris?.length) {
+                    const postLogoutError = validateOidcUriList(postLogoutRedirectUris);
+                    if (postLogoutError) {
+                        res.status(400).json({error: postLogoutError});
+                        return;
+                    }
+                }
+
+                const clientAdapter = new OidcAdapter('Client');
+                // A custom client_id is a convenience for deployments where
+                // the client id must be predictable (e.g. infrastructure as
+                // code). It is sanitized by the schema; uniqueness and the
+                // reserved built-in id are enforced here.
+                const requestedClientId: string | undefined = (input as any).clientId;
+                if (requestedClientId) {
+                    if (requestedClientId === 'docpouch-admin-ui') {
+                        res.status(409).json({error: "The built-in admin UI client id is reserved"});
+                        return;
+                    }
+                    if (await clientAdapter.find(requestedClientId)) {
+                        res.status(409).json({error: "An OIDC client with this client id already exists"});
+                        return;
+                    }
+                }
+
+                const clientName: string | undefined = (input as any).clientName;
+                const allowOfflineAccess: boolean | undefined = (input as any).allowOfflineAccess;
+                // The provider's Client model requires a client_id at
+                // construction; one is generated up-front when the admin did
+                // not request a specific value (RFC 7591 style: the AS picks
+                // the identifier).
+                const effectiveClientId: string = requestedClientId ?? crypto.randomBytes(16).toString('base64url');
+
+                let client: any;
+                try {
+                    client = new this.oidcProvider.Client({
+                        client_id: effectiveClientId,
+                        ...(clientName ? {client_name: clientName} : {}),
+                        redirect_uris: redirectUris,
+                        ...(postLogoutRedirectUris?.length ? {post_logout_redirect_uris: postLogoutRedirectUris} : {}),
+                        grant_types: ['authorization_code', 'refresh_token'],
+                        response_types: ['code'],
+                        token_endpoint_auth_method: 'none',
+                        application_type: 'web',
+                        require_auth_time: false,
+                    });
+                } catch (clientError: any) {
+                    res.status(400).json({error: `Invalid client metadata: ${clientError.message}`});
+                    return;
+                }
+
+                const metadata = client.metadata();
+                metadata.client_id_issued_at = Math.floor(Date.now() / 1000);
+                // Mirrors the first-party client: oidc-provider requires the
+                // scopes to be declared on the record for them to be
+                // presented consistently across the codebase.
+                metadata.allowed_scopes = allowOfflineAccess
+                    ? 'openid profile email offline_access'
+                    : 'openid profile email';
+                await clientAdapter.upsert(client.clientId, metadata, client.expiresAt);
+
+                this.logger.info(`Admin OIDC client created: ${client.clientId}`);
+                res.status(201).json(summarizeOidcClient(await clientAdapter.find(client.clientId)));
+            } catch (error: any) {
+                res.status(500).json({error: 'Internal server error'});
+            }
+        });
+
+        // Admin: inspect a single OIDC client
+        this.expressApp.get("/api/oidc-clients/:clientId", this.authenticate, apiRateLimiter, async (req, res) => {
+            try {
+                const isAdmin = await this.dataManager.isAdmin(req.userid);
+                if (!isAdmin) {
+                    res.status(401).json({error: "Not authorized"});
+                    return;
+                }
+                const record = await new OidcAdapter('Client').find(req.params.clientId as string);
+                if (!record) {
+                    res.status(404).json({error: "OIDC client not found"});
+                    return;
+                }
+                res.status(200).json(summarizeOidcClient(record));
+            } catch (error: any) {
+                res.status(500).json({error: 'Internal server error'});
+            }
+        });
+
+        // Admin: update an OIDC client (name and redirect URI lists). URIs
+        // replace the stored lists entirely — consistent with how the
+        // first-party client URIs are normalized in /api/oidc-client-config.
+        this.expressApp.patch("/api/oidc-clients/:clientId", this.authenticate, writeRateLimiter, async (req, res) => {
+            try {
+                const isAdmin = await this.dataManager.isAdmin(req.userid);
+                if (!isAdmin) {
+                    res.status(401).json({error: "Not authorized"});
+                    return;
+                }
+                const input = this.validator.getValidatedObject("oidcClientUpdate", req.body ?? {});
+                if (input === false) {
+                    res.status(400).json({error: "Invalid OIDC client payload"});
+                    return;
+                }
+
+                const clientAdapter = new OidcAdapter('Client');
+                const existing = await clientAdapter.find(req.params.clientId as string);
+                if (!existing) {
+                    res.status(404).json({error: "OIDC client not found"});
+                    return;
+                }
+                if (existing.client_id === 'docpouch-admin-ui') {
+                    res.status(400).json({error: "The built-in admin UI client is managed through environment configuration and cannot be modified here"});
+                    return;
+                }
+
+                const clientName: string | undefined = (input as any).clientName;
+                const redirectUris: string[] | undefined = (input as any).redirectUris;
+                const postLogoutRedirectUris: string[] | undefined = (input as any).postLogoutRedirectUris;
+                if (redirectUris) {
+                    const uriError = validateOidcUriList(redirectUris);
+                    if (uriError) {
+                        res.status(400).json({error: uriError});
+                        return;
+                    }
+                }
+                if (postLogoutRedirectUris?.length) {
+                    const postLogoutError = validateOidcUriList(postLogoutRedirectUris);
+                    if (postLogoutError) {
+                        res.status(400).json({error: postLogoutError});
+                        return;
+                    }
+                }
+
+                const updated: Record<string, unknown> = {...existing};
+                if (clientName !== undefined) {
+                    updated.client_name = clientName;
+                }
+                if (redirectUris !== undefined) {
+                    updated.redirect_uris = redirectUris;
+                }
+                if (postLogoutRedirectUris !== undefined) {
+                    updated.post_logout_redirect_uris = postLogoutRedirectUris;
+                }
+                await clientAdapter.upsert(existing.client_id, updated, existing.expiresAt);
+
+                res.status(200).json(summarizeOidcClient(await clientAdapter.find(existing.client_id)));
+            } catch (error: any) {
+                res.status(500).json({error: 'Internal server error'});
+            }
+        });
+
+        // Admin: revoke (delete) an OIDC client together with its
+        // registration access token — mirrors what oidc-provider's RFC 7592
+        // client deletion does.
+        this.expressApp.delete("/api/oidc-clients/:clientId", this.authenticate, writeRateLimiter, async (req, res) => {
+            try {
+                const isAdmin = await this.dataManager.isAdmin(req.userid);
+                if (!isAdmin) {
+                    res.status(401).json({error: "Not authorized"});
+                    return;
+                }
+                const clientAdapter = new OidcAdapter('Client');
+                const existing = await clientAdapter.find(req.params.clientId as string);
+                if (!existing) {
+                    res.status(404).json({error: "OIDC client not found"});
+                    return;
+                }
+                if (existing.client_id === 'docpouch-admin-ui') {
+                    res.status(400).json({error: "The built-in admin UI client is managed through environment configuration and cannot be deleted here"});
+                    return;
+                }
+                await clientAdapter.destroy(existing.client_id);
+                const removedRats = await new OidcAdapter('RegistrationAccessToken').destroyByQuery({clientId: existing.client_id});
+                this.logger.info(`Admin OIDC client deleted: ${existing.client_id} (registration access tokens removed: ${removedRats})`);
+                res.status(200).json({message: "OIDC client deleted"});
+            } catch (error: any) {
+                res.status(500).json({error: 'Internal server error'});
+            }
+        });
+
+        // ------------------------------------------------------------------
+        // Admin: OIDC dynamic-registration token management (RFC 7591
+        // initial access tokens). The legacy bootstrap token seeded from
+        // OIDC_REGISTRATION_TOKEN shows up here as well, so that revoking
+        // and replacing it is possible without restarting (deleting the
+        // bootstrap record only lasts until the next restart while the env
+        // var is still set — unset the variable to remove it permanently).
+        // ------------------------------------------------------------------
+
+        // Admin: list the stored registration tokens (masked).
+        this.expressApp.get("/api/oidc-registration-tokens", this.authenticate, apiRateLimiter, async (req, res) => {
+            try {
+                const isAdmin = await this.dataManager.isAdmin(req.userid);
+                if (!isAdmin) {
+                    res.status(401).json({error: "Not authorized"});
+                    return;
+                }
+                const records = await new OidcAdapter('InitialAccessToken').listAll();
+                res.status(200).json(records.map(summarizeRegistrationToken));
+            } catch (error: any) {
+                res.status(500).json({error: 'Internal server error'});
+            }
+        });
+
+        // Admin: mint a registration token. The full token value is
+        // returned exactly once (like API keys), then only stored —
+        // subsequent listings show a masked value only.
+        this.expressApp.post("/api/oidc-registration-tokens", this.authenticate, writeRateLimiter, async (req, res) => {
+            try {
+                const isAdmin = await this.dataManager.isAdmin(req.userid);
+                if (!isAdmin) {
+                    res.status(401).json({error: "Not authorized"});
+                    return;
+                }
+                const input = this.validator.getValidatedObject("oidcRegistrationTokenCreation", req.body ?? {});
+                if (input === false) {
+                    res.status(400).json({error: "Invalid registration token payload"});
+                    return;
+                }
+                const label: string | undefined = (input as any).label?.trim() || undefined;
+                const expiresInDays: number | undefined = (input as any).expiresInDays;
+
+                const initialAccessTokenAdapter = new OidcAdapter('InitialAccessToken');
+                const expiresAtSeconds = expiresInDays
+                    ? Math.floor(Date.now() / 1000) + expiresInDays * 86400
+                    : undefined;
+                const token = new this.oidcProvider.InitialAccessToken(
+                    expiresAtSeconds ? {exp: expiresAtSeconds} : {},
+                );
+                const tokenValue = await token.save();
+                if (label) {
+                    // The label is DocPouch-specific metadata for the admin
+                    // listing; provider.InitialAccessToken only round-trips
+                    // its own known payload fields, so it is merged into the
+                    // raw store record here.
+                    await initialAccessTokenAdapter.upsert(token.jti, {label});
+                }
+
+                this.logger.info(`Admin OIDC registration token minted: ${maskToken(tokenValue)}`);
+                res.status(201).json({
+                    token: tokenValue,
+                    label,
+                    createdAt: (token.iat ?? Math.floor(Date.now() / 1000)) * 1000,
+                    expiresAt: expiresAtSeconds ? expiresAtSeconds * 1000 : undefined,
+                });
+            } catch (error: any) {
+                res.status(500).json({error: 'Internal server error'});
+            }
+        });
+
+        // Admin: revoke a registration token by its full value.
+        this.expressApp.delete("/api/oidc-registration-tokens/:token", this.authenticate, writeRateLimiter, async (req, res) => {
+            try {
+                const isAdmin = await this.dataManager.isAdmin(req.userid);
+                if (!isAdmin) {
+                    res.status(401).json({error: "Not authorized"});
+                    return;
+                }
+                const tokenValue = req.params.token as string;
+                const initialAccessTokenAdapter = new OidcAdapter('InitialAccessToken');
+                const stored = await initialAccessTokenAdapter.find(tokenValue);
+                if (!stored) {
+                    res.status(404).json({error: "Registration token not found"});
+                    return;
+                }
+                await initialAccessTokenAdapter.destroy(tokenValue);
+                this.logger.info(`Admin OIDC registration token revoked: ${maskToken(tokenValue)}`);
+                res.status(200).json({message: "Registration token revoked"});
             } catch (error: any) {
                 res.status(500).json({error: 'Internal server error'});
             }

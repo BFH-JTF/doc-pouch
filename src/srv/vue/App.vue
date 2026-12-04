@@ -19,6 +19,7 @@ import docPouchLogo from '@/srv/assets/docPouch.png';
 import AboutDialog from "./components/AboutDialog.vue";
 import UpdateAvailableDialog from "./components/UpdateAvailableDialog.vue";
 import ApiKeyManagementDialog from "./components/ApiKeyManagementDialog.vue";
+import OidcClientManagementDialog from "./components/OidcClientManagementDialog.vue";
 import ResetPasswordDialog from "./components/ResetPasswordDialog.vue";
 import type {
   I_EventString,
@@ -83,6 +84,7 @@ const showOidcLogin = ref(false)
 const showAboutDialog = ref(false)
 const showImportDialog = ref(false)
 const showApiKeyDialog = ref(false)
+const showOidcClientDialog = ref(false)
 const realtimeUpdates = ref(false);
 let loadedDocument = ref<I_DocumentEntry | undefined>(undefined);
 let loadedUser = ref<I_UserEntry | undefined>(undefined);
@@ -916,6 +918,13 @@ async function migrateDatabase() {
               <v-list-item-title>API Keys</v-list-item-title>
             </v-list-item>
 
+            <v-list-item v-if="isAdmin" @click="showOidcClientDialog = true">
+              <v-list-item-icon>
+                <v-icon>mdi-shield-key</v-icon>
+              </v-list-item-icon>
+              <v-list-item-title>OIDC Applications</v-list-item-title>
+            </v-list-item>
+
             <v-list-item @click="handleLogout">
               <v-list-item-icon>
                 <v-icon>mdi-logout</v-icon>
@@ -1070,6 +1079,8 @@ async function migrateDatabase() {
       <UpdateAvailableDialog :show="showUpdateDialog" @close="showUpdateDialog = false"/>
       <ApiKeyManagementDialog :api-client="apiClient" :show="showApiKeyDialog"
                               @update:show="showApiKeyDialog = $event"/>
+      <OidcClientManagementDialog v-if="isAdmin" :api-client="apiClient" :show="showOidcClientDialog"
+                                  @update:show="showOidcClientDialog = $event"/>
       <StructurePropagationDialog
           :affected-documents-count="pendingPropagation?.affectedDocumentsCount ?? 0"
           :new-structure="pendingPropagation?.newStructure"
