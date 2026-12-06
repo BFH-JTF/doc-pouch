@@ -440,9 +440,37 @@ curl http://localhost:3030/oidc/jwks
 | `profile`        | Include `name` in the user info claims            |
 | `email`          | Include `email` in the user info claims           |
 | `offline_access` | Issue refresh tokens                              |
+| `groups`         | Include the user's group memberships in the claims |
 
 The `sub` claim is always included in user info responses regardless of scope. The `profile` and `email` scopes control
 whether `name` and `email` are included in the `/oidc/userinfo` user info endpoint response.
+
+#### The `groups` scope
+
+Users have two kinds of group data. The **document-sharing** fields (`group` within a `department`) control who can
+read shared documents *inside* DocPouch and are **never** exposed to relying parties. The **RP-facing memberships**
+(`oidcGroups`) are a separate, admin-managed list of free-form labels published through the `groups` claim.
+
+When a client requests the `groups` scope and the user approves it (consent screen), `/oidc/userinfo` returns the
+claim alongside `sub` (DocPouch keeps oidc-provider's `conformIdTokenClaims` default, so scope-mapped claims are
+delivered via userinfo, exactly like `name`/`email` — RPs can also pull the claim into the ID token with an
+explicit `claims` request parameter):
+
+```json
+{
+  "sub": "p3O5LB4T6C4PgkvW",
+  "groups": ["toolchain-editors", "lab-data-users"]
+}
+```
+
+- `groups` is always an array (empty means the user has no memberships), and is present exactly when the scope was
+  granted.
+- Memberships are managed by super-admins via the user management UI/API (`POST /users/create`,
+  `PATCH /users/update/:userID` with the `oidcGroups` field — the whole list is replaced; an empty array clears it;
+  self-updates cannot change it, and changes are audit-logged like privilege changes), via
+  `GET /users/whoami` (own memberships, read-only), or through the MCP tools (`create_user` / `update_user`).
+- Newly registered clients may request the `groups` scope by default (the consent screen is the gate); admins can
+  withdraw it per client by restricting the client's allowed scopes.
 
 ---
 
