@@ -1,3 +1,9 @@
+# [1.31.0](https://github.com/BFH-JTF/doc-pouch/compare/v1.30.0...v1.31.0) (2026-12-06)
+
+### Features
+
+* **oidc:** expose RP-facing group memberships via the groups scope ([62895cd](https://github.com/BFH-JTF/doc-pouch/commit/62895cd64df1859ca205c06edf8ad519ffbe6748))
+
 # [1.30.0](https://github.com/BFH-JTF/doc-pouch/compare/v1.29.0...v1.30.0) (2026-12-06)
 
 ### Bug Fixes
