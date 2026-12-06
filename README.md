@@ -281,6 +281,8 @@ or in a `.env` file when running locally.
 | `PREFIX`      | Prefix for database filenames.                                                                       | `docpouch-`   |
 | `LOG_LEVEL`   | Application log level. One of `debug`, `info`, `warn`, `error`.                                      | `info`        |
 | `NODE_ENV`    | Node environment. When set to `production`, the server enforces secure OIDC cookies and requires `JWT_SECRET`/`OIDC_COOKIE_KEY`; the CSP `upgrade-insecure-requests` directive is sent when the OIDC issuer uses HTTPS (see `CSP_UPGRADE_INSECURE_REQUESTS`). | `development` |
+| `PUID`        | *(Docker image only)* Uid the mounted `./db`/`./log` directories are chowned to at startup and the server runs with. | `1000`        |
+| `PGID`        | *(Docker image only)* Gid for the mounted `./db`/`./log` directories and the server process.         | `1000`        |
 
 #### Security Configuration
 
@@ -468,10 +470,15 @@ docker run -d \
 
 To persist your data and logs, ensure you mount volumes for `/app/db` and `/app/log` as shown in the examples above.
 
-> **Note (upgrade to images built after v1.27)**: the container now runs as the unprivileged
-> `node` user (uid/gid 1000) instead of root. Existing installations whose mounted `./db` files
-> were created by the previous root-running container must fix the ownership once before upgrading:
-> `chown -R 1000:1000 ./db` (and `./log` if it contains root-owned files).
+> **Container permissions**: the image entrypoint runs as root only long enough to fix the
+> ownership of the mounted `./db` and `./log` directories, then drops to the unprivileged
+> `node` user (uid/gid 1000) before starting the server. Bind mounts that were created
+> root-owned by the Docker daemon (including files from installations that ran a root-based
+> image before) are corrected automatically — no manual `chown` is required.
+>
+> If the mounted folders should be owned by a different host user, set the `PUID` and `PGID`
+> environment variables (see [Configuration](#configuration)); the entrypoint then applies
+> those ids and runs the server with them.
 
 ### Initial Credentials
 
