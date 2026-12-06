@@ -17,6 +17,7 @@ import {
 } from '../schemas.js';
 import {mcpAuthContext} from '../context.js';
 import {getErrorMessage} from '../utils.js';
+import {normalizeOidcGroups} from '../../userSanitizer.js';
 
 function getUserId(): string | null {
     const store = mcpAuthContext.getStore();
@@ -131,6 +132,7 @@ export function registerUserTools(
                 group: args.group,
                 isAdmin: args.isAdmin,
                 ...(args.role !== undefined ? {role: args.role} : {}),
+                ...(Array.isArray(args.oidcGroups) ? {oidcGroups: args.oidcGroups} : {}),
             };
             const validated = validator.getValidatedObject('userCreation', inputObj);
             if (!validated) {
@@ -228,6 +230,12 @@ export function registerUserTools(
                     isError: true
                 };
             }
+            if (!isAdmin && args.oidcGroups !== undefined) {
+                return {
+                    content: [{type: 'text', text: 'Error: super-admin access required to change oidcGroups'}],
+                    isError: true
+                };
+            }
             const inputObj: Record<string, unknown> = {};
             if (args.name !== undefined) inputObj.name = args.name;
             if (args.email !== undefined) inputObj.email = args.email;
@@ -235,6 +243,7 @@ export function registerUserTools(
             if (args.group !== undefined) inputObj.group = args.group;
             if (args.isAdmin !== undefined) inputObj.isAdmin = args.isAdmin;
             if (args.role !== undefined) inputObj.role = args.role;
+            if (args.oidcGroups !== undefined) inputObj.oidcGroups = normalizeOidcGroups(args.oidcGroups) ?? [];
 
             const validated = validator.getValidatedObject('userUpdate', inputObj);
             if (!validated) {

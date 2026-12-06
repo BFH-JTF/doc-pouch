@@ -117,6 +117,11 @@ After registration, the template triggers the standard OIDC authorization-code f
    exchange them for tokens.
 4. `restoreOidcSession()` re-hydrates the token on subsequent page reloads.
 
+The default scope is `openid profile email offline_access`. Tools that want the user's group memberships add the
+`groups` scope (requestable by default for dynamically registered clients; the user approves it on DocPouch's
+consent screen) and read the `groups` claim from the ID token or `/oidc/userinfo`. This is separate from
+DocPouch's internal document-sharing `group`/`department` concept, which is never published to relying parties.
+
 > **One-call alternative:** `docpouch-client` ≥ 1.2.0 exposes `client.startOidcLogin(registrationToken?)`, which
 > combines `fetchOidcClientConfig` → `ensureOidcClient` → `loginWithOidc` into a single call. The template keeps the
 > manual orchestration for educational clarity, but production apps that just need "log in with DocPouch" can replace

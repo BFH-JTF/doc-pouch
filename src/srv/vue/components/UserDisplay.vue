@@ -80,6 +80,30 @@
                         @update:model-value="updateGroup"/>
           </v-col>
 
+          <!-- oidcGroups: memberships handed to OIDC relying parties (distinct from document-sharing group) -->
+          <v-col cols="12">
+            <div class="d-flex align-center">
+              <v-combobox
+                label="OIDC groups"
+                v-model="oidcGroups"
+                multiple
+                chips
+                closable-chips
+                variant="outlined"
+                density="compact"
+                :items="[]"
+                @update:model-value="updateOidcGroups"
+              ></v-combobox>
+              <v-tooltip location="top">
+                <template v-slot:activator="{ props }">
+                  <v-icon v-bind="props" icon="mdi-information-outline" size="small" class="ml-2"></v-icon>
+                </template>
+                Group memberships published to OIDC applications once they request the "groups" scope.
+                Independent of the document-sharing group above.
+              </v-tooltip>
+            </div>
+          </v-col>
+
           <!-- isAdmin field -->
           <v-col cols="12">
             <div class="d-flex align-center">
@@ -149,6 +173,7 @@ const userRole = ref(props.user?.role || 'member');
 const roleItems = ['member', 'manager', 'admin'];
 const department = ref(props.user?.department);
 const group = ref(props.user?.group);
+const oidcGroups = ref<string[]>(Array.isArray(props.user?.oidcGroups) ? props.user?.oidcGroups : []);
 
 const resetLoading = ref(false);
 const resetResult = ref<{ password?: string; message?: string; isError?: boolean } | null>(null);
@@ -180,6 +205,7 @@ watch(() => props.user, (newUser) => {
   userRole.value = newUser.role || 'member';
   department.value = newUser.department;
   group.value = newUser.group;
+  oidcGroups.value = Array.isArray(newUser.oidcGroups) ? newUser.oidcGroups : [];
   resetResult.value = null;
 }, { immediate: true, deep: true });
 
@@ -238,6 +264,17 @@ function updateRole(value: string | null) {
   if (props.user?._id !== undefined && value) {
     emit('user-updated', props.user._id, 'role', value);
   }
+}
+
+function updateOidcGroups(value: unknown) {
+  if (props.user?._id === undefined) return;
+  // Combobox may transiently hold null/non-array models while typing.
+  const cleaned = Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+      .map(entry => entry.trim())
+    : [];
+  oidcGroups.value = cleaned;
+  emit('user-updated', props.user._id, 'oidcGroups', cleaned);
 }
 
 async function handleResetPassword() {

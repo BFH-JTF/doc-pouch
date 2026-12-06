@@ -105,8 +105,8 @@ can only access their own data; admins can access everything.
 | `whoami`      | `{}`                                                              | Returns the authenticated user's profile.                     |
 | `list_users`  | `{}`                                                              | Admin: all users. Non-admin: own profile only.                |
 | `get_user`    | `{ id: string }`                                                  | Admin: any user. Non-admin: self only.                        |
-| `create_user` | `{ name, password, department, group, isAdmin, email? }`          | Admin only.                                                   |
-| `update_user` | `{ id, name?, password?, email?, department?, group?, isAdmin? }` | Self for non-`isAdmin` changes; admin required for `isAdmin`. |
+| `create_user` | `{ name, password, department, group, isAdmin, email?, oidcGroups? }`          | Admin only.                                                   |
+| `update_user` | `{ id, name?, password?, email?, department?, group?, isAdmin?, role?, oidcGroups? }` | Self for non-`isAdmin` changes; admin required for `isAdmin`, `role` and `oidcGroups`. |
 | `delete_user` | `{ id: string }`                                                  | Admin only.                                                   |
 
 ## Resources
