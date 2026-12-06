@@ -49,10 +49,12 @@ jobs:
           mkdir db log
           sudo chown root:root db log
           docker run -d --name docpouch-smoke \
+            -e OIDC_ISSUER=http://localhost:3030 \
             -v "$PWD/db:/app/db" -v "$PWD/log:/app/log" \
             -p 3030:3030 docpouch:smoke
           code=000
           for i in $(seq 1 60); do
+            if [ "$(docker inspect -f '{{.State.Running}}' docpouch-smoke 2>/dev/null)" != "true" ]; then break; fi
             code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3030/ || true)
             [ "$code" != "000" ] && break
             sleep 1
@@ -72,11 +74,13 @@ jobs:
           docker rm -f docpouch-smoke || true
           sleep 2
           docker run -d --name docpouch-smoke2 \
+            -e OIDC_ISSUER=http://localhost:3030 \
             -e PUID=1100 -e PGID=1100 \
             -v "$PWD/db:/app/db" -v "$PWD/log:/app/log" \
             -p 3030:3030 docpouch:smoke
           code=000
           for i in $(seq 1 60); do
+            if [ "$(docker inspect -f '{{.State.Running}}' docpouch-smoke2 2>/dev/null)" != "true" ]; then break; fi
             code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3030/ || true)
             [ "$code" != "000" ] && break
             sleep 1
@@ -96,10 +100,12 @@ jobs:
           docker rm -f docpouch-smoke2 || true
           sleep 2
           docker run -d --name docpouch-smoke3 --user 1000:1000 \
+            -e OIDC_ISSUER=http://localhost:3030 \
             -v "$PWD/db:/app/db" -v "$PWD/log:/app/log" \
             -p 3030:3030 docpouch:smoke
           code=000
           for i in $(seq 1 60); do
+            if [ "$(docker inspect -f '{{.State.Running}}' docpouch-smoke3 2>/dev/null)" != "true" ]; then break; fi
             code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3030/ || true)
             [ "$code" != "000" ] && break
             sleep 1

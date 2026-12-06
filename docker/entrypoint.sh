@@ -15,7 +15,8 @@ fi
 # Bind mounts may have been seeded root-owned by the docker daemon
 # (e.g. ./db and ./log created by 'docker compose up' as root). Fix the
 # ownership when it differs; the comparison keeps repeated starts cheap.
-for dir in /app/db /app/log; do
+# /app/uploads holds temporary imports, written by the running user too.
+for dir in /app/db /app/log /app/uploads; do
     if [ -d "$dir" ] && [ "$(stat -c '%u:%g' "$dir")" != "$PUID:$PGID" ]; then
         chown -R "$PUID:$PGID" "$dir"
     fi
