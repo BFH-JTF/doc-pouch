@@ -28,3 +28,90 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+  docker-smoke:
+    name: Docker smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t docpouch:smoke .
+
+      # ./db and ./log are created root-owned by the docker daemon on the
+      # first 'docker compose up' — the entrypoint must fix their ownership
+      # and the server must start without any manual chown.
+      - name: Fresh install with root-owned bind mounts
+        run: |
+          rm -rf db log
+          mkdir db log
+          sudo chown root:root db log
+          docker run -d --name docpouch-smoke \
+            -e OIDC_ISSUER=http://localhost:3030 \
+            -v "$PWD/db:/app/db" -v "$PWD/log:/app/log" \
+            -p 3030:3030 docpouch:smoke
+          code=000
+          for i in $(seq 1 60); do
+            if [ "$(docker inspect -f '{{.State.Running}}' docpouch-smoke 2>/dev/null)" != "true" ]; then break; fi
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3030/ || true)
+            [ "$code" != "000" ] && break
+            sleep 1
+          done
+          docker logs docpouch-smoke
+          test "$code" = "200"
+          dbfile=$(find db -maxdepth 1 -name '*users.db' -print -quit)
+          test -n "$dbfile"
+          test "$(stat -c '%u:%g' db)" = "1000:1000"
+          test "$(stat -c '%u:%g' "$dbfile")" = "1000:1000"
+
+      # Pre-existing root-owned db files (upgrades from root-running
+      # containers) must be fixed on start, and PUID/PGID must be honored.
+      - name: Fixes root-owned files and honors PUID/PGID
+        run: |
+          sudo chown -R root:root db log
+          docker rm -f docpouch-smoke || true
+          sleep 2
+          docker run -d --name docpouch-smoke2 \
+            -e OIDC_ISSUER=http://localhost:3030 \
+            -e PUID=1100 -e PGID=1100 \
+            -v "$PWD/db:/app/db" -v "$PWD/log:/app/log" \
+            -p 3030:3030 docpouch:smoke
+          code=000
+          for i in $(seq 1 60); do
+            if [ "$(docker inspect -f '{{.State.Running}}' docpouch-smoke2 2>/dev/null)" != "true" ]; then break; fi
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3030/ || true)
+            [ "$code" != "000" ] && break
+            sleep 1
+          done
+          docker logs docpouch-smoke2
+          test "$code" = "200"
+          dbfile=$(find db -maxdepth 1 -name '*users.db' -print -quit)
+          test -n "$dbfile"
+          test "$(stat -c '%u:%g' "$dbfile")" = "1100:1100"
+
+      # Started with 'docker run --user': the entrypoint must not attempt
+      # a chown (it cannot succeed) and the server must run fine when the
+      # mounts are already owned by the calling uid.
+      - name: Starts unprivileged with --user on owned mounts
+        run: |
+          sudo chown -R 1000:1000 db log
+          docker rm -f docpouch-smoke2 || true
+          sleep 2
+          docker run -d --name docpouch-smoke3 --user 1000:1000 \
+            -e OIDC_ISSUER=http://localhost:3030 \
+            -v "$PWD/db:/app/db" -v "$PWD/log:/app/log" \
+            -p 3030:3030 docpouch:smoke
+          code=000
+          for i in $(seq 1 60); do
+            if [ "$(docker inspect -f '{{.State.Running}}' docpouch-smoke3 2>/dev/null)" != "true" ]; then break; fi
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3030/ || true)
+            [ "$code" != "000" ] && break
+            sleep 1
+          done
+          docker logs docpouch-smoke3
+          test "$code" = "200"
+          dbfile=$(find db -maxdepth 1 -name '*users.db' -print -quit)
+          test -n "$dbfile"
+          test "$(stat -c '%u:%g' "$dbfile")" = "1000:1000"
