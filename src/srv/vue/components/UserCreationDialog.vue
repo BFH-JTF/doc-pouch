@@ -60,6 +60,24 @@
                 ></v-combobox>
               </v-col>
 
+              <!-- OIDC groups: memberships handed to OIDC relying parties -->
+              <v-col cols="12">
+                <v-combobox
+                    v-model="newUser.oidcGroups"
+                    multiple
+                    chips
+                    closable-chips
+                    :items="[]"
+                    label="OIDC groups"
+                    variant="outlined"
+                    density="compact"
+                ></v-combobox>
+                <div class="text-caption text-medium-emphasis">
+                  Published to OIDC applications that request the "groups" scope. Independent of the
+                  document-sharing group above.
+                </div>
+              </v-col>
+
               <!-- Admin switch -->
               <v-col cols="12">
                 <v-switch
@@ -153,6 +171,7 @@ const newUser = reactive({
   email: '',
   department: '',
   group: '',
+  oidcGroups: [] as string[],
   isAdmin: false,
   role: 'member'
 });
@@ -202,7 +221,8 @@ async function submitForm() {
       isAdmin: newUser.isAdmin,
       role: newUser.role,
       department: newUser.department,
-      group: newUser.group
+      group: newUser.group,
+      oidcGroups: newUser.oidcGroups.map(entry => entry.trim()).filter(entry => entry.length > 0)
     } as I_UserCreation);
 
     if ((createdUser as any).password) {
@@ -234,6 +254,7 @@ function resetForm() {
   newUser.email = '';
   newUser.isAdmin = false;
   newUser.role = 'member';
+  newUser.oidcGroups = [];
   errorMessage.value = '';
   successMessage.value = '';
   formValid.value = false;

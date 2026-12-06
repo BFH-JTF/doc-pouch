@@ -36,7 +36,7 @@ import {JWTOptions, parseDurationToSeconds} from "./webTokenStuff.js";
 import EmailService, {passwordInResponseAllowed} from "./EmailService.js";
 import {generatePassword} from "./passwordGenerator.js";
 import {resolveTrustProxy, stripUntrustedForwardedHeaders} from "./trustProxy.js";
-import {stripUserPassword, stripUserPasswords, stripUserPasswordsFromExport} from "./userSanitizer.js";
+import {normalizeOidcGroups, stripUserPassword, stripUserPasswords, stripUserPasswordsFromExport} from "./userSanitizer.js";
 const DATABASE_COLLECTIONS: DatabaseCollection[] = ["users", "documents", "structures"];
 type DatabaseScope = DatabaseCollection | "all";
 type ExportFormat = "json" | "zip";
@@ -208,6 +208,7 @@ const OIDC_SCOPE_DESCRIPTIONS: Record<string, string> = {
     profile: 'Read your profile (name)',
     email: 'Read your email address',
     offline_access: 'Keep access while you are offline (refresh tokens)',
+    groups: 'Receive your group memberships',
 };
 
 /**
@@ -761,7 +762,7 @@ export default class NetworkManager {
                 }
             ],
             // Configure which scopes are available to clients
-            scopes: ['openid', 'profile', 'email', 'offline_access'],
+            scopes: ['openid', 'profile', 'email', 'offline_access', 'groups'],
             // Add specific configuration for end_session endpoint
             routes: {
                 authorization: '/auth',
@@ -787,7 +788,7 @@ export default class NetworkManager {
             // email_verified is deliberately not mapped: DocPouch has no
             // email-verification concept, so the claim would be advertised
             // via discovery but never issued.
-            claims: {profile: ['name'], email: ['email']},
+            claims: {profile: ['name'], email: ['email'], groups: ['groups']},
             findAccount: async (ctx, sub, token) => {
                 const user = await (this as any).dataManager.getUserByID(sub);
                 if (!user) return undefined;
@@ -802,6 +803,19 @@ export default class NetworkManager {
                             }
                             if (scopes.includes('email') && (user as any).email) {
                                 result.email = (user as any).email;
+                            }
+                            // RP-facing group memberships (`groups` scope).
+                            // Deliberately separate from the document-sharing
+                            // `group`/`department` fields, which are never
+                            // emitted here. Always an array so relying parties
+                            // can rely on the claim being present once the
+                            // scope was granted; an empty array means the
+                            // user has no memberships.
+                            if (scopes.includes('groups')) {
+                                const memberships = (user as any).oidcGroups;
+                                result.groups = Array.isArray(memberships)
+                                    ? memberships.filter((g: unknown) => typeof g === 'string' && g.length > 0)
+                                    : [];
                             }
                         }
                         return result as any;
@@ -1647,6 +1661,12 @@ export default class NetworkManager {
                         isAdmin: user.isAdmin || false,
                         role: effectiveRole(user),
                         email: user.email,
+                        // RP-facing group memberships (the OIDC `groups`
+                        // scope). Read-only here; admins manage them via
+                        // create/update. Kept deliberately separate from the
+                        // document-sharing `group`/`department` fields, which
+                        // are never exposed.
+                        oidcGroups: Array.isArray((user as any).oidcGroups) ? (user as any).oidcGroups : [],
                         // #140: credential metadata (type, and for OIDC access
                         // tokens the issuing client_id + scopes) so resource
                         // servers can reject tokens issued to another client.
@@ -1668,7 +1688,7 @@ export default class NetworkManager {
                 const userID = req.params.userID as string;
                 // Changing isAdmin or role always needs a super-admin, also for the own profile
                 // (otherwise a user could make themselves admin).
-                const changesPrivileges = ("isAdmin" in validatedObject) || ("role" in validatedObject);
+                const changesPrivileges = ("isAdmin" in validatedObject) || ("role" in validatedObject) || ("oidcGroups" in validatedObject);
                 const requestedIsAdmin = "isAdmin" in validatedObject ? (validatedObject.isAdmin as boolean | undefined) : undefined;
                 const requestedRole = "role" in validatedObject ? (validatedObject.role as I_AssignableRole | undefined) : undefined;
                 const checkPermission = async () => {
@@ -1694,6 +1714,13 @@ export default class NetworkManager {
                     if (req.body.isAdmin !== undefined) updateData.isAdmin = req.body.isAdmin;
                     if (isAssignableRole(requestedRole))
                         updateData.role = requestedRole;
+                    // RP-facing group memberships: admins only (enforced above
+                    // via changesPrivileges), replace whole list. An empty
+                    // array explicitly clears all memberships, so presence is
+                    // checked on the array itself, not on truthiness.
+                    if (Array.isArray(req.body.oidcGroups)) {
+                        updateData.oidcGroups = normalizeOidcGroups(req.body.oidcGroups) ?? [];
+                    }
 
                     const priorUser = await this.dataManager.getUserByID(userID).catch(() => null);
                     this.dataManager.updateUser(userID, updateData)
@@ -1706,12 +1733,20 @@ export default class NetworkManager {
                                 if (changesPrivileges) {
                                     const oldIsAdmin = priorUser?.isAdmin ?? false;
                                     const oldRole: string = priorUser?.role ?? "member";
+                                    const oldOidcGroups: string[] = Array.isArray((priorUser as any)?.oidcGroups) ? (priorUser as any).oidcGroups : [];
                                     const diffs: string[] = [];
                                     if (updateData.isAdmin !== undefined && oldIsAdmin !== updateData.isAdmin) {
                                         diffs.push(`isAdmin ${oldIsAdmin} -> ${updateData.isAdmin}`);
                                     }
                                     if (updateData.role !== undefined && oldRole !== updateData.role) {
                                         diffs.push(`role ${oldRole} -> ${updateData.role}`);
+                                    }
+                                    // Membership changes are audited like
+                                    // privilege changes: they become external
+                                    // facts once a relying party receives them.
+                                    if (updateData.oidcGroups !== undefined
+                                        && JSON.stringify(oldOidcGroups) !== JSON.stringify(updateData.oidcGroups)) {
+                                        diffs.push(`oidcGroups ${JSON.stringify(oldOidcGroups)} -> ${JSON.stringify(updateData.oidcGroups)}`);
                                     }
                                     if (diffs.length > 0) {
                                         this.logger.info(`Privilege change for user ${userID} (${priorUser?.name ?? "unknown"}): ${diffs.join(", ")} by ${req.userid}`);
@@ -2066,10 +2101,13 @@ export default class NetworkManager {
                 metadata.client_id_issued_at = Math.floor(Date.now() / 1000);
                 // Mirrors the first-party client: oidc-provider requires the
                 // scopes to be declared on the record for them to be
-                // presented consistently across the codebase.
+                // presented consistently across the codebase. `groups` is
+                // requestable by default: user consent is the gate, and
+                // admins can still withdraw it per client. The first-party
+                // admin UI client does not get it auto-granted.
                 metadata.allowed_scopes = allowOfflineAccess
-                    ? 'openid profile email offline_access'
-                    : 'openid profile email';
+                    ? 'openid profile email offline_access groups'
+                    : 'openid profile email groups';
                 await clientAdapter.upsert(client.clientId, metadata, client.expiresAt);
 
                 this.logger.info(`Admin OIDC client created: ${client.clientId}`);

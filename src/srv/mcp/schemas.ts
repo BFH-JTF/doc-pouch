@@ -173,6 +173,8 @@ export const CreateUserSchema = z.object({
         .describe('Whether the new user should be a super-admin. Super-admins can manage all users, roles, structures, protection rules and database operations.'),
     role: z.enum(['member', 'manager', 'admin']).optional()
         .describe('Role of the new user (default member). manager may write documents of structures protected for managers; admin may additionally manage structures.'),
+    oidcGroups: z.array(z.string().min(1).max(255)).optional()
+        .describe('Group memberships handed to OIDC relying parties of this instance via the `groups` scope (free-form labels, e.g. "toolchain-editors"). Distinct from the document-sharing `group` field, which is not exposed via OIDC. Admin only.'),
 });
 
 export const UpdateUserSchema = z.object({
@@ -190,6 +192,8 @@ export const UpdateUserSchema = z.object({
         .describe('New super-admin status. Only super-admins can change this field. Changing a user to super-admin grants full system management privileges.'),
     role: z.enum(['member', 'manager', 'admin']).optional()
         .describe('New role (member, manager, admin). Only super-admins can change this field.'),
+    oidcGroups: z.array(z.string().min(1).max(255)).optional()
+        .describe('Replacement list of group memberships handed to OIDC relying parties via the `groups` scope (empty array clears all memberships). Only super-admins can change this field. Distinct from the document-sharing `group` field.'),
 });
 
 export const DeleteUserSchema = z.object({

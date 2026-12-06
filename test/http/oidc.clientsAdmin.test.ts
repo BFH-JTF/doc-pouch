@@ -104,14 +104,15 @@ describe('Admin OIDC client management', () => {
         });
         expect(create.status).toBe(201);
         expect(create.body.clientId).toBe('custom-tool-client');
-        expect(create.body.allowedScopes).toBe('openid profile email offline_access');
+        // `groups` is requestable by default; consent is the gate.
+        expect(create.body.allowedScopes).toBe('openid profile email offline_access groups');
 
         const noOffline = await adminAuth.post('/api/oidc-clients', {
             clientId: 'scoped-client',
             redirectUris: ['http://localhost:3032/callback'],
         });
         expect(noOffline.status).toBe(201);
-        expect(noOffline.body.allowedScopes).toBe('openid profile email');
+        expect(noOffline.body.allowedScopes).toBe('openid profile email groups');
     });
 
     test('duplicate and reserved client_ids are rejected', async () => {

@@ -31,6 +31,10 @@ export default class SchemaValidator {
             group: string().required(),
             isAdmin: boolean().required(),
             role: string().optional().oneOf(["member", "manager", "admin"]),
+            // RP-facing group memberships published via the OIDC `groups`
+            // scope. Deliberately separate from the document-sharing
+            // `group`/`department` pair.
+            oidcGroups: array().of(string().max(255)).optional(),
         });
 
         this.userLoginSchema = object({
@@ -45,6 +49,7 @@ export default class SchemaValidator {
             group: string().optional(),
             isAdmin: boolean().optional(),
             role: string().optional().oneOf(["member", "manager", "admin"]),
+            oidcGroups: array().of(string().max(255)).optional(),
         });
 
         this.forgotPasswordSchema = object({
