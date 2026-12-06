@@ -1,3 +1,13 @@
+# [1.30.0](https://github.com/BFH-JTF/doc-pouch/compare/v1.29.0...v1.30.0) (2026-12-06)
+
+### Bug Fixes
+
+* **docker:** make uploads writable under custom PUID, set OIDC_ISSUER in smoke test ([cd7edff](https://github.com/BFH-JTF/doc-pouch/commit/cd7edfff07109d5f4e42400e9bbe06e59841f43c))
+
+### Features
+
+* **docker:** auto-fix bind-mount ownership at startup, add PUID/PGID ([ab6c9f7](https://github.com/BFH-JTF/doc-pouch/commit/ab6c9f7923a58cdf4c57520ef4f64dfec90102f1)), closes [#119](https://github.com/BFH-JTF/doc-pouch/issues/119)
+
 # [1.29.0](https://github.com/BFH-JTF/doc-pouch/compare/v1.28.5...v1.29.0) (2026-12-04)
 
 ### Bug Fixes
