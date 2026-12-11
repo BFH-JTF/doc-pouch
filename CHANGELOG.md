@@ -1,3 +1,9 @@
+## [1.31.1](https://github.com/BFH-JTF/doc-pouch/compare/v1.31.0...v1.31.1) (2026-12-11)
+
+### Bug Fixes
+
+* **deps:** close Dependabot vulnerabilities on main's dependency tree ([32ace0d](https://github.com/BFH-JTF/doc-pouch/commit/32ace0d275f1f6bbf688d7b235e09c5befbec077))
+
 # [1.31.0](https://github.com/BFH-JTF/doc-pouch/compare/v1.30.0...v1.31.0) (2026-12-06)
 
 ### Features
