@@ -71,13 +71,13 @@
     "@vue/tsconfig": "^0.9.1",
     "babel-jest": "^30.5.2",
     "jest": "^30.5.2",
-    "semantic-release": "^26.0.1",
+    "semantic-release": "^26.0.2",
     "socket.io-client": "^4.8.4",
     "supertest": "^7.3.2",
     "ts-jest": "^29.4.15",
     "typescript": "^6.0.3",
     "vite": "^8.4.1",
-    "vue-tsc": "^3.3.14"
+    "vue-tsc": "^3.4.1"
   },
   "overrides": {
     "@babel/core": "$@babel/core"
