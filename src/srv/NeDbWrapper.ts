@@ -18,7 +18,7 @@ import {
 } from "docpouch-client";
 import ApiKeyManager from "./ApiKeyManager.js";
 import EmailService from "./EmailService.js";
-import {stripUserPasswords} from "./userSanitizer.js";
+import {stripUserPasswords, normalizeOidcGroups} from "./userSanitizer.js";
 import {type Role, effectiveRole, hasRole, isAssignableRole} from "./roles.js";
 
 
@@ -726,6 +726,12 @@ export default class NeDbWrapper {
                                 password: hash,
                                 isAdmin: newUser.isAdmin,
                                 role: isAssignableRole(newUser.role) ? newUser.role : "member",
+                                // RP-facing group memberships (the OIDC `groups`
+                                // scope). Distinct from the document-sharing
+                                // `group`/`department` pair above: these are
+                                // only ever published to relying parties and
+                                // never used for document access.
+                                oidcGroups: normalizeOidcGroups(newUser.oidcGroups) ?? [],
                             })
                                 .then(async (result) => {
                                     // TOCTOU defense: if a concurrent

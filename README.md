@@ -499,11 +499,14 @@ DocPouch provides a RESTful API with an [OpenAPI documentation](https://bfh-jtf.
 - `POST /users/login` - Authenticate a user and receive a JWT token
 - `GET /users/list` - List user information (all users for admins, own info for regular users; password hashes are never returned)
 - `GET /users/whoami` - Get information about the current authenticated user, including an `auth` object describing
-  the credential (`type`: `jwt` | `oidc` | `apiKey`; for OIDC tokens also `clientId` and `scope`). Resource servers
+  the credential (`type`: `jwt` | `oidc` | `apiKey`; for OIDC tokens also `clientId` and `scope`) and the user's
+  RP-facing `oidcGroups` memberships. Resource servers
   that accept OIDC tokens SHOULD verify `auth.type === 'oidc'` and `auth.clientId === <their own client id>`
   to reject tokens issued to another client (#140)
-- `POST /users/create` - Create a new user (admin only)
-- `PATCH /users/update/{userID}` - Update user information
+- `POST /users/create` - Create a new user (admin only). Accepts the optional `oidcGroups` list (memberships published to
+  OIDC relying parties via the `groups` scope; distinct from the document-sharing `group` field)
+- `PATCH /users/update/{userID}` - Update user information. Setting `oidcGroups` replaces the whole list
+  (empty array clears it) and, like `isAdmin`/`role`, requires super-admin privileges and is audit-logged
 - `POST /users/forgot-password` - Request a password-reset email for an account
 - `POST /users/reset-password` - Set a new password with a single-use reset token (from the emailed
   `${BASE_URL}/reset-password?token=...` link, which the admin UI handles automatically)
@@ -677,6 +680,11 @@ await client.registerOidcClient({
 
 After registration you can also read, update, and delete the registration via the
 `client.getOidcClient(...)`, `client.updateOidcClient(...)`, and `client.deleteOidcClient(...)` methods.
+
+Newly registered clients may request the scopes `openid profile email groups` (plus `offline_access` where the
+registration allows it). The `groups` scope carries the user's RP-facing group memberships as a `groups` claim;
+see [`docs/authentication.md`](docs/authentication.md) for the exact shape. Requests still pass the user-facing
+consent screen, and admins can restrict the allowed scopes of any client afterwards.
 
 ### Logout
 
