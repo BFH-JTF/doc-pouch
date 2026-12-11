@@ -50,3 +50,19 @@ indicates when a newer release is available.
 - Every change of a user's `isAdmin`/`role` privilege is written to the server
   log (including denied attempts), so privilege escalation attempts and changes
   are traceable.
+
+## Dependency Security Posture
+
+The production dependency tree of the Docker image (`npm ci --omit=dev`) is
+kept free of known vulnerabilities; this is verified before every release
+(`npm audit --omit=dev`).
+
+Dev-only tooling (jest, semantic-release) carries a small, documented residual:
+`semantic-release` embeds the `npm` CLI programmatically (via
+`@semantic-release/npm`), and the CLI bundles its own private copies of
+`tar`, `minimatch`, `glob` and related packages. Those bundled copies cannot be
+patched by npm `overrides`, and no `npm` release with fixed bundled versions
+exists yet. None of this code is reachable at runtime from the shipped server
+image — it only executes in the CI release job. The residual alerts are
+re-evaluated on every dependabot warning and will be cleared by upgrading
+`semantic-release`/`npm` once a release bundles the fixed packages.
