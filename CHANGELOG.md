@@ -1,3 +1,20 @@
+# [2.0.0](https://github.com/BFH-JTF/doc-pouch/compare/v1.31.1...v2.0.0) (2026-12-15)
+
+* fix!: reject content updates from shared document readers ([89de672](https://github.com/BFH-JTF/doc-pouch/commit/89de6727c61c9c1fd33369a05088cbc438090708))
+
+### Features
+
+* accept owner/description filters on POST /docs/fetch ([2b07bdf](https://github.com/BFH-JTF/doc-pouch/commit/2b07bdf72375a729ff7e690d39bab9048705a895))
+* enforce one structure per type/subType pair ([7792157](https://github.com/BFH-JTF/doc-pouch/commit/7792157566a096cae992c7fab5036dab1a2bb9ef))
+
+### BREAKING CHANGES
+
+* PATCH /docs/update/:documentID no longer accepts
+  content-only updates from non-owner, non-admin readers; it now
+  responds 403 'Not authorized to update this document'. Consumers
+  relying on collaborative content edits must be granted admin rights
+  or become owners. (compliance report finding B1-01)
+
 ## [1.31.1](https://github.com/BFH-JTF/doc-pouch/compare/v1.31.0...v1.31.1) (2026-12-11)
 
 ### Bug Fixes
