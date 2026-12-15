@@ -421,7 +421,7 @@ describe('Document Management API Tests', () => {
             expect(fetchResponse.body[0].content).toEqual(updateData.content);
         });
 
-        test('user with shared access should only be able to update content', async () => {
+        test('user with shared access should not be able to update the document', async () => {
             // Create a document shared with the user's group
             const sharedDocument = {
                 title: 'Shared Document for Update',
@@ -445,26 +445,27 @@ describe('Document Management API Tests', () => {
 
             const sharedDocId = createResponse.body._id;
 
-            // Try to update the title and content as regular user
+            // Try to update the title and content as regular user:
+            // readers have read-only access, regardless of share settings.
             const updateData = {
                 title: 'Attempted Title Change',
-                content: {text: 'This content should be updated'}
+                content: {text: 'This content should not be updated'}
             };
 
             const response = await authenticatedRequest(server, userToken)
                 .patch(`/docs/update/${sharedDocId}`)
                 .send(updateData);
 
-            expect(response.status).toBe(200);
+            expect(response.status).toBe(403);
 
-            // Verify only the content was updated
+            // Verify nothing was changed
             const fetchResponse = await authenticatedRequest(server, userToken)
                 .post('/docs/fetch')
                 .send({_id: sharedDocId});
 
             expect(fetchResponse.body.length).toBe(1);
             expect(fetchResponse.body[0].title).toBe(sharedDocument.title); // Title should not change
-            expect(fetchResponse.body[0].content).toEqual(updateData.content); // Content should change
+            expect(fetchResponse.body[0].content).toEqual(sharedDocument.content); // Content should not change
         });
 
         test('should return 401 for unauthorized access to document', async () => {

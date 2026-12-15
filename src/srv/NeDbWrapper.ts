@@ -421,21 +421,10 @@ export default class NeDbWrapper {
                         resolve(1);
                     }
                 } else {
-                    // Users with shared access can only update content.
-                    const allowedUpdates: Partial<I_DocumentEntry> = {};
-
-                    // Only allow updating content
-                    if (updateData.content !== undefined) {
-                        allowedUpdates.content = updateData.content;
-                    }
-
-                    if (Object.keys(allowedUpdates).length > 0) {
-                        this.documents.update(documentID, allowedUpdates).then((numUpdated) => {
-                            resolve(numUpdated);
-                        }).catch(reject);
-                    } else {
-                        reject(400);
-                    }
+                    // Readers (private-shared, group, department or public
+                    // visibility) have read-only access: only the owner and
+                    // admins may update a document, not even its content.
+                    reject(403);
                 }
             } catch (error) {
                 reject(error);
