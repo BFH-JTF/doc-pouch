@@ -289,7 +289,7 @@ paths:
   /docs/update/{documentID}:
     patch:
       summary: Update a document by applying the provided attributes
-      description: "Users can update their own documents fully. Users with shared access (via group or department) can only update the content field. Only document owners can change sharing settings. If the document's structure is protected by a minimum-role rule, the caller needs at least that role regardless of ownership or shared access."
+      description: "Users can update their own documents fully. Document readers (shared via group or department, or public) cannot update a document at all — updating is restricted to the document owner and administrators. If the document's structure is protected by a minimum-role rule, the caller needs at least that role regardless of ownership or admin status."
       tags:
         - documents
       security:

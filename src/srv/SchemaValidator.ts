@@ -137,6 +137,8 @@ export default class SchemaValidator {
 
         this.documentFetchSchema = object({
             _id: string().optional(),
+            owner: string().optional(),
+            description: string().optional(),
             title: string().optional(),
             type: number().optional(),
             subType: number().optional(),

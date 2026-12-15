@@ -327,6 +327,49 @@ describe('Document Management API Tests', () => {
             expect(response.body[0].subType).toBe(specificDocument.subType);
         });
 
+        test('should fetch documents filtered by owner and description', async () => {
+            const describedDocument = {
+                title: 'Described Document',
+                description: 'A Mission Statement For Testing',
+                type: 11,
+                subType: 21,
+                public: false,
+                content: {toolID: 'tool-1'},
+                shareWithGroup: false,
+                shareWithDepartment: false
+            };
+
+            await authenticatedRequest(server, userToken)
+                .post('/docs/create')
+                .send(describedDocument);
+
+            // Owner filter combined with description: exactly this document
+            const byOwner = await authenticatedRequest(server, userToken)
+                .post('/docs/fetch')
+                .send({owner: regularUser._id, type: 11});
+
+            expect(byOwner.status).toBe(200);
+            expect(byOwner.body.length).toBe(1);
+            expect(byOwner.body[0].title).toBe(describedDocument.title);
+
+            // Owner filter: someone else's id matches nothing here
+            const byOtherOwner = await authenticatedRequest(server, userToken)
+                .post('/docs/fetch')
+                .send({owner: adminUser._id, type: 11});
+
+            expect(byOtherOwner.status).toBe(200);
+            expect(byOtherOwner.body.length).toEqual(0);
+
+            // Description filter: case-insensitive substring-free exact match
+            const byDescription = await authenticatedRequest(server, userToken)
+                .post('/docs/fetch')
+                .send({description: 'a mission statement for testing'});
+
+            expect(byDescription.status).toBe(200);
+            expect(byDescription.body.length).toBe(1);
+            expect(byDescription.body[0].title).toBe(describedDocument.title);
+        });
+
         test('should return 404 for non-existent document', async () => {
             const query = {
                 _id: 'nonexistentid'
