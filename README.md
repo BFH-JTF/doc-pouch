@@ -62,6 +62,8 @@ Documents have access control settings:
 - **Shared with Department**: All users in the owner's department can read the document.
 - **Public**: All authenticated users can read the document.
 
+All of these settings grant read-only access: modifying or deleting a document is restricted to its owner and administrators, regardless of sharing settings.
+
 Owners can change these settings in the document editor.
 
 #### Anonymous Documents
