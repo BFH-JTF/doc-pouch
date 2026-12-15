@@ -2539,6 +2539,8 @@ export default class NetworkManager {
                     .catch((error) => {
                         if (error instanceof Error && error.message === "Only admins can create structures") {
                             res.status(401).json({error: error.message});
+                        } else if (error instanceof Error && error.message.includes("already exists")) {
+                            res.status(409).json({error: error.message});
                         } else {
                             res.status(500).json({error: 'Internal server error'});
                         }
@@ -2571,6 +2573,8 @@ export default class NetworkManager {
                             res.status(404).json({error: "Structure not found"});
                         } else if (error === 400) {
                             res.status(400).json({error: "Invalid structure data"});
+                        } else if (error instanceof Error && error.message.includes("already exists")) {
+                            res.status(409).json({error: error.message});
                         } else {
                             this.logger.error(`Error updating structure: ${error}`);
                             res.status(500).json({error: "Failed to update structure"});

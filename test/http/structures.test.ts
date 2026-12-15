@@ -138,6 +138,52 @@ describe('Data Structure API Tests', () => {
             expect(response.status).toBe(401);
         });
 
+        test('should reject a duplicate structure name with 409', async () => {
+            const duplicateName: I_StructureCreation = {
+                name: 'Test Structure',
+                description: 'Same name as the beforeEach structure',
+                type: 4,
+                subType: 4,
+                fields: [
+                    {
+                        name: 'Field',
+                        displayName: 'Field',
+                        type: 'string'
+                    }
+                ]
+            };
+
+            const response = await authenticatedRequest(server, adminToken)
+                .post('/structures/create')
+                .send(duplicateName);
+
+            expect(response.status).toBe(409);
+            expect(response.body.error).toBe('Structure name already exists');
+        });
+
+        test('should reject a duplicate type/subType pair with 409', async () => {
+            const duplicatePair: I_StructureCreation = {
+                name: 'Distinct Name, Same Pair',
+                description: 'Same (type, subType) as the beforeEach structure',
+                type: 1,
+                subType: 1,
+                fields: [
+                    {
+                        name: 'Field',
+                        displayName: 'Field',
+                        type: 'string'
+                    }
+                ]
+            };
+
+            const response = await authenticatedRequest(server, adminToken)
+                .post('/structures/create')
+                .send(duplicatePair);
+
+            expect(response.status).toBe(409);
+            expect(response.body.error).toBe('A structure for this type/subType pair already exists');
+        });
+
         test('should validate required fields', async () => {
             const incompleteStructure = {
                 title: 'Incomplete Structure'
@@ -352,6 +398,43 @@ describe('Data Structure API Tests', () => {
                 .send(updateData);
 
             expect(response.status).toBe(401);
+        });
+
+        test('should reject moving a structure onto an occupied type/subType pair', async () => {
+            // Create a second structure on its own pair
+            const secondStructure: I_StructureCreation = {
+                name: 'Second Structure',
+                description: 'Occupies pair (8, 8)',
+                type: 8,
+                subType: 8,
+                fields: [
+                    {
+                        name: 'Field',
+                        displayName: 'Field',
+                        type: 'string'
+                    }
+                ]
+            };
+            const created = await authenticatedRequest(server, adminToken)
+                .post('/structures/create')
+                .send(secondStructure);
+            const secondStructureId = created.body._id;
+
+            // Try to move it onto (1, 1), which the beforeEach structure occupies
+            const response = await authenticatedRequest(server, adminToken)
+                .patch(`/structures/update/${secondStructureId}`)
+                .send({name: secondStructure.name, type: 1, subType: 1});
+
+            expect(response.status).toBe(409);
+            expect(response.body.error).toBe('A structure for this type/subType pair already exists');
+        });
+
+        test('should allow updating a structure that keeps its own type/subType pair', async () => {
+            const response = await authenticatedRequest(server, adminToken)
+                .patch(`/structures/update/${testStructureId}`)
+                .send({name: 'Test Structure', description: 'Same pair, updated description', type: 1, subType: 1});
+
+            expect(response.status).toBe(200);
         });
 
         test('should return 404 for non-existent structure', async () => {

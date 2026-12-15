@@ -990,15 +990,34 @@ export default class NeDbWrapper {
                 this.structures.query({name: structure.name}).then((result) => {
                     if (result.length > 0) {
                         reject(new Error("Structure name already exists"));
-                    } else {
+                        return;
+                    }
+                    // Each (type, subType) pair corresponds to exactly one
+                    // structure; reject duplicates for the same pair.
+                    this.existsStructureForPair(structure.type, structure.subType).then((taken) => {
+                        if (taken) {
+                            reject(new Error("A structure for this type/subType pair already exists"));
+                            return;
+                        }
                         this.structures.add(structure).then((result) => {
                             this.logger.info("Created new structure: " + JSON.stringify(result));
                             resolve(result as I_DataStructure);
                         }).catch(reject);
-                    }
+                    }).catch(reject);
                 }).catch(reject);
             });
         });
+    }
+
+    // True when a structure other than excludeStructureID already occupies
+    // the given (type, subType) pair.
+    private async existsStructureForPair(type: number, subType: number, excludeStructureID?: string): Promise<boolean> {
+        if (typeof type !== "number" || typeof subType !== "number") return false;
+        const results = await this.structures.query({type, subType});
+        if (excludeStructureID === undefined) {
+            return results.length > 0;
+        }
+        return results.some((r) => (r as any)._id !== excludeStructureID);
     }
 
     getUserByID(id: string): Promise<I_UserEntry> {
@@ -1023,8 +1042,28 @@ export default class NeDbWrapper {
                         if (structureDoc.length > 0) {
                             const structure = structureDoc[0];
                             if (structure && "_id" in structure && typeof structure._id === "string") {
-                                this.structures.update(structure._id, newStructure).then((result) => {
-                                    resolve(result);
+                                const structureID = structure._id;
+                                // When the update moves the structure to another
+                                // (type, subType) pair, the target pair must be
+                                // free (the structure's own pair stays excluded
+                                // so existing records stay updatable).
+                                const newType = (newStructure as any).type;
+                                const newSubType = (newStructure as any).subType;
+                                const pairChanged = typeof newType === "number" && typeof newSubType === "number"
+                                    && (newType !== (structure as any).type || newSubType !== (structure as any).subType);
+                                const pairCheck: Promise<boolean> = pairChanged
+                                    ? this.existsStructureForPair(newType, newSubType, structureID)
+                                    : Promise.resolve(false);
+                                pairCheck.then((taken) => {
+                                    if (taken) {
+                                        reject(new Error("A structure for this type/subType pair already exists"));
+                                        return;
+                                    }
+                                    this.structures.update(structureID, newStructure).then((result) => {
+                                        resolve(result);
+                                    }).catch(() => {
+                                        reject(400);
+                                    });
                                 }).catch(() => {
                                     reject(400);
                                 });
