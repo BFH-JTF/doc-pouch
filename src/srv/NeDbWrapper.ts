@@ -20,6 +20,16 @@ import ApiKeyManager from "./ApiKeyManager.js";
 import EmailService from "./EmailService.js";
 import {stripUserPasswords, normalizeOidcGroups} from "./userSanitizer.js";
 import {type Role, effectiveRole, hasRole, isAssignableRole} from "./roles.js";
+import {
+    type EncryptedPayload,
+    type I_EncryptionEnvelope,
+    DocumentDecryptionError,
+    ENCRYPTED_FIELDS,
+    decodeMasterKey,
+    decryptDocumentEnvelope,
+    encryptDocumentPayload,
+    isEncryptedDocument,
+} from "./DocumentEncryption.js";
 
 
 // Type declaration to help TypeScript understand Nedb constructor
@@ -79,16 +89,34 @@ export default class NeDbWrapper {
     private readonly filenamePrefix: string | undefined;
     private readonly dbPath: string | undefined;
     private readonly _anonymousDocumentsEnabled: boolean;
+    private readonly _documentEncryptionEnabled: boolean;
+    private readonly documentEncryptionKey: Buffer | undefined;
     private readonly initializationPromise: Promise<void>;
 
     constructor(winstonLogger: winston.Logger, options: INeDbOptions = {}, runtimeOptions: {
-        anonymousDocumentsEnabled?: boolean
+        anonymousDocumentsEnabled?: boolean,
+        documentEncryption?: {enabled?: boolean, key?: string},
     } = {}) {
         this.logger = winstonLogger;
         this.inMemoryOnly = options.inMemoryOnly ?? false;
         this.filenamePrefix = options.filenamePrefix ?? undefined;
         this.dbPath = options.dbPath ?? "./db";
         this._anonymousDocumentsEnabled = runtimeOptions.anonymousDocumentsEnabled ?? false;
+        this._documentEncryptionEnabled = runtimeOptions.documentEncryption?.enabled ?? false;
+
+        let encryptionKey: Buffer | undefined;
+        if (this._documentEncryptionEnabled) {
+            const providedKey = runtimeOptions.documentEncryption?.key;
+            if (providedKey !== undefined && providedKey.trim().length > 0) {
+                encryptionKey = decodeMasterKey(providedKey);
+            } else if (this.inMemoryOnly) {
+                encryptionKey = crypto.randomBytes(32);
+                this.logger.warn("Document encryption enabled without a key: using an ephemeral random key. Encrypted data becomes unreadable when this process exits.");
+            } else {
+                throw new Error("Document encryption is enabled but no master key was provided (DOCUMENT_ENCRYPTION_KEY).");
+            }
+        }
+        this.documentEncryptionKey = encryptionKey;
         this.emailService = new EmailService(null, winstonLogger, "", {suppressWarning: true}); // placeholder; will be set via setEmailService
         if (!fs.existsSync(this.dbPath)) {
             fs.mkdirSync(this.dbPath);
@@ -101,7 +129,7 @@ export default class NeDbWrapper {
             this.structures = new CustomStore(undefined,
                 "Data Structures", "Collection of documents describing data structures")
             this.structures.datastore.setAutocompactionInterval(1000 * 60 * 30);
-            this.documents = new CustomStore(undefined,
+            this.documents = this.createDocumentsStore(undefined,
                 "User Documents", "Collection of user documents")
             this.documents.datastore.setAutocompactionInterval(1000 * 60 * 60);
             this.types = new CustomStore(undefined,
@@ -128,7 +156,7 @@ export default class NeDbWrapper {
             this.structures = new CustomStore(`${this.dbPath}/${this.filenamePrefix}structures.db`,
                 "Data Structures", "Collection of documents describing data structures")
             this.structures.datastore.setAutocompactionInterval(1000 * 60 * 30);
-            this.documents = new CustomStore(`${this.dbPath}/${this.filenamePrefix}documents.db`,
+            this.documents = this.createDocumentsStore(`${this.dbPath}/${this.filenamePrefix}documents.db`,
                 "User Documents", "Collection of user documents")
             this.documents.datastore.setAutocompactionInterval(1000 * 60 * 60);
             this.types = new CustomStore(`${this.dbPath}/${this.filenamePrefix}types.db`,
@@ -154,6 +182,22 @@ export default class NeDbWrapper {
 
     get anonymousDocumentsEnabled(): boolean {
         return this._anonymousDocumentsEnabled;
+    }
+
+    get documentEncryptionEnabled(): boolean {
+        return this._documentEncryptionEnabled;
+    }
+
+    /**
+     * Creates the documents store. When document encryption is enabled the
+     * store transparently encrypts the sensitive payload fields at rest
+     * (see DocumentEncryption.ts); every other collection stays plaintext.
+     */
+    private createDocumentsStore(filename: string | undefined, name: string, description: string): CustomStore {
+        if (this.documentEncryptionKey !== undefined) {
+            return new EncryptedDocumentStore(filename, name, description, this.documentEncryptionKey);
+        }
+        return new CustomStore(filename, name, description);
     }
 
     public async waitForInitialization(): Promise<void> {
@@ -281,12 +325,7 @@ export default class NeDbWrapper {
                             // Local record already exists: in-place update.
                             const cleanDoc = {...doc};
                             delete cleanDoc._id;
-                            await new Promise((resolve, reject) => {
-                                store.datastore.update({_id: oldId}, cleanDoc, {upsert: false}, (err: any) => {
-                                    if (err) reject(err);
-                                    else resolve(undefined);
-                                });
-                            });
+                            await store.replaceWholeRecord(oldId, cleanDoc);
                             updatedIds[collection].add(oldId);
                         } else {
                             // Cross-instance import: no local record yet.
@@ -1359,23 +1398,14 @@ export default class NeDbWrapper {
      * phase 1.
      */
     private rawUpdateDocument(documentID: string, updateInfo: Record<string, unknown>): Promise<number> {
-        return new Promise((resolve, reject) => {
-            const payload: Record<string, unknown> = {...updateInfo};
-            for (const k of Object.keys(payload)) {
-                if (k.startsWith("$")) {
-                    return reject(new Error("Update contains disallowed operator keys"));
-                }
-            }
-            this.documents.datastore.update(
-                {_id: documentID},
-                {$set: payload},
-                {multi: false, upsert: false, returnUpdatedDocs: true},
-                (err: any, numAffected: number) => {
-                    if (err) return reject(err);
-                    resolve(numAffected);
-                }
-            );
-        });
+        // Delegates to the store so the encrypted documents store can keep
+        // its at-rest invariant (plaintext payload fields must never
+        // coexist with the envelope). Owner changes are explicitly allowed
+        // here: the guard exists to prevent the regular API from
+        // transferring ownership of a document between users; that
+        // restriction does not apply to import remap, which already ran
+        // the access-control check during phase 1.
+        return this.documents.updateFieldsAllowingOwner(documentID, updateInfo);
     }
 
     removeDocument(documentID: string, requestingUserID: string): Promise<number> {
@@ -1418,6 +1448,10 @@ export default class NeDbWrapper {
     }
 
     private async initializeDatabase(): Promise<void> {
+        if (this._documentEncryptionEnabled) {
+            await this.migrateDocumentsToEncryption();
+        }
+
         const userCount = await this.users.count({});
         if (userCount < 1) {
             // #108: the initial administrator no longer has a hardcoded
@@ -1460,6 +1494,64 @@ export default class NeDbWrapper {
         }
 
         this.logger.info("Database initialization complete");
+    }
+
+    /**
+     * Called at startup when document encryption is enabled. Validates
+     * that every stored envelope can be decrypted with the configured
+     * key (failing fast instead of serving undecryptable documents) and
+     * re-stores legacy plaintext records as encrypted envelopes, so the
+     * "no unencrypted documents at rest" invariant holds for existing
+     * data as well.
+     */
+    private async migrateDocumentsToEncryption(): Promise<void> {
+        const documentsStore = this.documents as EncryptedDocumentStore;
+        if (!(documentsStore instanceof EncryptedDocumentStore)) {
+            throw new Error("Document encryption is enabled but the documents store has no encryption key");
+        }
+
+        let migrated: number;
+        try {
+            migrated = await documentsStore.migrateToEnvelopeStorage();
+        } catch (error) {
+        if (error instanceof DocumentDecryptionError) {
+            throw new Error(
+                "Documents in the database are encrypted but cannot be decrypted with the configured "
+                + `DOCUMENT_ENCRYPTION_KEY. Refusing to start with a wrong or missing key. (${error.message})`,
+            );
+        }
+            throw error;
+        }
+
+        if (migrated > 0) {
+            this.logger.info(`Document encryption enabled: migrated ${migrated} plaintext document(s) to encrypted envelopes`);
+            await this.compactDocumentsStore();
+        }
+        this.logger.info("Document at-rest encryption is ENABLED. Note: database exports (ZIP/JSON) still contain plaintext documents.");
+    }
+
+    /**
+     * Rewrites the documents datafile so plaintext left behind by the
+     * migration (NeDB appends updates instead of rewriting) is purged
+     * immediately rather than at the next autocompaction interval.
+     */
+    private async compactDocumentsStore(): Promise<void> {
+        const datastore = this.documents.datastore as any;
+        if (datastore.inMemoryOnly) {
+            return;
+        }
+        await new Promise<void>((resolve) => {
+            const timeout = setTimeout(() => {
+                datastore.removeListener("compaction.done", onDone);
+                resolve();
+            }, 10000);
+            const onDone = () => {
+                clearTimeout(timeout);
+                resolve();
+            };
+            datastore.once("compaction.done", onDone);
+            datastore.compactDatafileAsync();
+        });
     }
 
 
@@ -1539,6 +1631,37 @@ class CustomStore {
         this.description = description;
     }
 
+    /**
+     * Transformation applied to a record before it is written to the
+     * underlying NeDB datastore. Identity by default; the encrypted
+     * documents store overrides this.
+     */
+    protected async encodeForStorage(record: any): Promise<any> {
+        return record;
+    }
+
+    /**
+     * Transformation applied to a record after it was read from the
+     * underlying NeDB datastore. Identity by default; the encrypted
+     * documents store overrides this.
+     */
+    protected async decodeFromStorage(record: any): Promise<any> {
+        return record;
+    }
+
+    /** Raw (untransformed) lookup, used by migration and inspection code. */
+    async findRaw(query: object): Promise<any[]> {
+        return new Promise((resolve, reject) => {
+            this.datastore.find(query, (err: any, docs: any[]) => {
+                if (err) {
+                    reject(err);
+                } else {
+                    resolve(docs);
+                }
+            });
+        });
+    }
+
     async count(query: object): Promise<number> {
         return new Promise((resolve, reject) => {
             this.datastore.count(query, (err: any, count: number) => {
@@ -1552,20 +1675,25 @@ class CustomStore {
     }
 
     async add(inputData: I_DocumentCreationOwned | I_UserCreation | I_StructureCreation | I_AnonymousStructureEntry | I_ProtectedStructureEntry): Promise<I_DocumentEntry | I_UserEntry | I_DataStructure | I_AnonymousStructureEntry | I_ProtectedStructureEntry> {
+        const toStore = await this.encodeForStorage(inputData);
         return new Promise((resolve, reject) => {
-            this.datastore.insert(inputData, (err: Error | null, newDocument: any) => {
+            this.datastore.insert(toStore, async (err: Error | null, newDocument: any) => {
                 if (err) {
                     reject(err);
                 } else {
-                    resolve(newDocument as I_DocumentEntry | I_UserEntry | I_DataStructure | I_AnonymousStructureEntry | I_ProtectedStructureEntry);
+                    resolve(await this.decodeFromStorage(newDocument) as I_DocumentEntry | I_UserEntry | I_DataStructure | I_AnonymousStructureEntry | I_ProtectedStructureEntry);
                 }
             });
         });
     }
 
     async insertMany(inputData: any[]): Promise<void> {
+        const toStore: any[] = [];
+        for (const record of inputData) {
+            toStore.push(await this.encodeForStorage(record));
+        }
         return new Promise((resolve, reject) => {
-            this.datastore.insert(inputData, (err: Error | null) => {
+            this.datastore.insert(toStore, (err: Error | null) => {
                 if (err) {
                     reject(err);
                 } else {
@@ -1577,11 +1705,19 @@ class CustomStore {
 
     async query(query: object): Promise<(I_DocumentEntry | I_UserEntry | I_DataStructure | I_AnonymousStructureEntry | I_ProtectedStructureEntry)[]> {
         return new Promise((resolve, reject) => {
-            this.datastore.find(query, (err: any, newDocument: (I_DocumentEntry | I_UserEntry | I_DataStructure | I_AnonymousStructureEntry | I_ProtectedStructureEntry)[]) => {
+            this.datastore.find(query, async (err: any, newDocument: (I_DocumentEntry | I_UserEntry | I_DataStructure | I_AnonymousStructureEntry | I_ProtectedStructureEntry)[]) => {
                 if (err) {
                     reject(err);
                 } else {
-                    resolve(newDocument);
+                    try {
+                        const decoded = [];
+                        for (const record of newDocument) {
+                            decoded.push(await this.decodeFromStorage(record));
+                        }
+                        resolve(decoded);
+                    } catch (decodeError) {
+                        reject(decodeError);
+                    }
                 }
             });
         });
@@ -1623,6 +1759,192 @@ class CustomStore {
                 }
             );
         });
+    }
+
+    /**
+     * Low-level field update that, unlike `update`, allows changing the
+     * owner field. Used by the import remap and the admin-only owner
+     * reassignment path. The encrypted documents store overrides this with
+     * a merge-and-replace write so the stored record stays a valid envelope.
+     */
+    async updateFieldsAllowingOwner(documentID: string, updateInfo: object): Promise<number> {
+        const payload: Record<string, unknown> = {...updateInfo};
+        for (const k of Object.keys(payload)) {
+            if (k.startsWith("$")) {
+                throw new Error("Update contains disallowed operator keys");
+            }
+        }
+        return new Promise((resolve, reject) => {
+            this.datastore.update(
+                {_id: documentID},
+                {$set: payload},
+                {multi: false, upsert: false},
+                (err: any, numAffected: number) => {
+                    if (err)
+                        return reject(err);
+                    resolve(numAffected);
+                }
+            );
+        });
+    }
+
+    /**
+     * Replaces the whole stored record (except its _id) with the given
+     * document. Used by the mode=replace import path. The record passes
+     * through `encodeForStorage`, so encrypted stores persist an envelope.
+     */
+    async replaceWholeRecord(documentID: string, record: object): Promise<number> {
+        const clone: any = {...record};
+        delete clone._id;
+        const stored = await this.encodeForStorage(clone);
+        delete stored._id;
+        return new Promise((resolve, reject) => {
+            this.datastore.update(
+                {_id: documentID},
+                stored,
+                {multi: false, upsert: false},
+                (err: any, numAffected: number) => {
+                    if (err)
+                        return reject(err);
+                    resolve(numAffected);
+                }
+            );
+        });
+    }
+}
+
+/**
+ * Documents store with transparent at-rest encryption. The sensitive
+ * payload fields (title, description, content) are encrypted into an
+ * envelope with a per-document DEK; the DEK is wrapped with the server's
+ * master key. Routing metadata (owner, type, subType, sharing flags, _id)
+ * stays plaintext because access control depends on it.
+ */
+class EncryptedDocumentStore extends CustomStore {
+    private readonly kek: Buffer;
+
+    constructor(filename: string | undefined, name: string, description: string, kek: Buffer) {
+        super(filename, name, description);
+        this.kek = kek;
+    }
+
+    protected async encodeForStorage(record: any): Promise<any> {
+        if (isEncryptedDocument(record)) {
+            // The record already carries an envelope (e.g. a hand-crafted
+            // import). Re-encrypt from the decrypted payload so every
+            // stored envelope is wrapped with this server's key; an
+            // envelope from a foreign key is rejected instead of being
+            // stored as permanently unreadable data.
+            const payload = decryptDocumentEnvelope(record.enc, this.kek);
+            return this.encodeFromPayload(this.splitMetadata(record), payload);
+        }
+        const metadata = this.splitMetadata(record);
+        const payload: EncryptedPayload = {};
+        for (const field of ENCRYPTED_FIELDS) {
+            if (record[field] !== undefined) {
+                payload[field] = record[field];
+            }
+        }
+        return this.encodeFromPayload(metadata, payload);
+    }
+
+    /** Copies every non-payload, non-envelope field of a record. */
+    private splitMetadata(record: any): any {
+        const metadata: any = {};
+        for (const [key, value] of Object.entries(record)) {
+            if (!(ENCRYPTED_FIELDS as readonly string[]).includes(key) && key !== "enc") {
+                metadata[key] = value;
+            }
+        }
+        return metadata;
+    }
+
+    private encodeFromPayload(metadata: any, payload: EncryptedPayload): any {
+        const envelope: I_EncryptionEnvelope = encryptDocumentPayload(payload, this.kek);
+        const stored: any = {...metadata};
+        stored.enc = envelope;
+        return stored;
+    }
+
+    protected async decodeFromStorage(record: any): Promise<any> {
+        if (!isEncryptedDocument(record)) {
+            // Legacy plaintext record (written before the encryption flag
+            // was enabled or during migration): return as-is.
+            return record;
+        }
+        const payload = decryptDocumentEnvelope(record.enc, this.kek);
+        const decoded: any = {...record};
+        delete decoded.enc;
+        for (const field of ENCRYPTED_FIELDS) {
+            delete decoded[field];
+        }
+        Object.assign(decoded, payload);
+        return decoded;
+    }
+
+    /**
+     * Encrypted updates rewrite the whole stored record: the incoming
+     * fields are merged with the current (decrypted) record, and the
+     * complete payload is re-encrypted into a fresh envelope. This keeps
+     * the invariant that an encrypted record contains no plaintext
+     * payload fields alongside the envelope, even for partial updates.
+     */
+    async update(documentID: string, updateInfo: object): Promise<number> {
+        return this.mergeAndReplace(documentID, updateInfo, false);
+    }
+
+    async updateFieldsAllowingOwner(documentID: string, updateInfo: object): Promise<number> {
+        return this.mergeAndReplace(documentID, updateInfo, true);
+    }
+
+    private async mergeAndReplace(documentID: string, updateInfo: object, allowOwner: boolean): Promise<number> {
+        const payload: Record<string, unknown> = {...updateInfo};
+        for (const k of Object.keys(payload)) {
+            if (k.startsWith("$")) {
+                throw new Error("Update contains disallowed operator keys");
+            }
+        }
+        if (!allowOwner && Object.prototype.hasOwnProperty.call(payload, "owner")) {
+            throw new Error("Cannot update owner field");
+        }
+        const existing = await this.query({_id: documentID}) as any[];
+        if (existing.length === 0) {
+            return 0;
+        }
+        const merged: any = {...existing[0], ...payload};
+        delete merged._id;
+        await this.replaceWholeRecord(documentID, merged);
+        return 1;
+    }
+
+    /**
+     * Startup helper: validates that every stored envelope decrypts with
+     * the configured key (fail fast on a wrong/missing key) and re-stores
+     * legacy plaintext records as envelopes. Returns the number of
+     * migrated records.
+     */
+    async migrateToEnvelopeStorage(): Promise<number> {
+        const rawRecords = await this.findRaw({});
+        let migrated = 0;
+        for (const raw of rawRecords) {
+            if (isEncryptedDocument(raw)) {
+                decryptDocumentEnvelope(raw.enc, this.kek);
+                continue;
+            }
+            const clone: any = {...raw};
+            const recordId = clone._id;
+            delete clone._id;
+            const stored = await this.encodeForStorage(clone);
+            delete stored._id;
+            await new Promise<void>((resolve, reject) => {
+                this.datastore.update({_id: recordId}, stored, {multi: false, upsert: false}, (err: any) => {
+                    if (err) reject(err);
+                    else resolve();
+                });
+            });
+            migrated++;
+        }
+        return migrated;
     }
 }
 

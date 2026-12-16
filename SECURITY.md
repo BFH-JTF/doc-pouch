@@ -51,6 +51,49 @@ indicates when a newer release is available.
   log (including denied attempts), so privilege escalation attempts and changes
   are traceable.
 
+### Document Encryption at Rest (`DOCUMENT_ENCRYPTION_ENABLED`)
+
+By default, documents are stored in plaintext on the server's disk; transport
+is always protected by TLS in production deployments. When
+`DOCUMENT_ENCRYPTION_ENABLED=true`, the sensitive payload fields of every
+document (`title`, `description`, `content`) are stored as encrypted
+envelopes (AES-256-GCM) in the database files. Existing plaintext documents
+are migrated to encrypted envelopes at startup, and the server refuses to
+start if stored envelopes cannot be decrypted with the configured key.
+
+**What this protects against, and what it does not:**
+
+- Protected: theft of the database directory alone, and read access by
+  anyone who does not control the server (e.g. other users of the
+  installation). A stolen `documents.db` file is useless without the key.
+- Not protected: the server itself. DocPouch holds the key (or can obtain
+  it from the environment) and must decrypt documents to serve them, so a
+  compromised server or its administrator can still read documents. This
+  is *not* end-to-end encryption. Anyone who can read the server's
+  environment (or the key file) can decrypt everything.
+- Routing metadata (`owner`, `type`, `subType`, sharing flags, document id)
+  intentionally stays plaintext: authorization depends on it.
+- Database exports (ZIP/JSON) are generated **in plaintext**, independent
+  of this flag — handle export files like plaintext backups.
+- Server-side search still works: queries are evaluated on decrypted data
+  in memory, but they require the key, i.e. the same server access this
+  feature cannot protect against.
+
+**Key management:**
+
+- Provide a 32-byte key via `DOCUMENT_ENCRYPTION_KEY` (base64/base64url,
+  e.g. `openssl rand -base64 32`). This is the recommended option: the key
+  never touches disk and stays out of database backups.
+- If the variable is unset, the server generates a key on first start and
+  stores it in `db/.encryption-key` (permissions 0600). This makes the
+  feature work out of the box, but the key sits next to the database, so
+  it only protects against theft of the database files *without* the key
+  file. Back the key file up separately and never include it in database
+  backups.
+- Losing the key makes all encrypted documents permanently unreadable —
+  there is no recovery path by design. Keep the key (or the key file) in a
+  separate, secure backup.
+
 ## Dependency Security Posture
 
 The production dependency tree of the Docker image (`npm ci --omit=dev`) is

@@ -10,6 +10,7 @@ import winston from "winston";
 import fs from "fs";
 import {checkForUpdates} from "./updateChecker.js";
 import {initOidcDatabases, setOidcAdapterLogger} from "./OidcAdapter.js";
+import {resolveDocumentEncryptionKey} from "./DocumentEncryption.js";
 import type {I_CorsOption} from "../types.ts";
 
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS || "*";
@@ -70,6 +71,41 @@ if (!process.env.ALLOWED_ORIGINS) {
     winstonLogger.warn("ALLOWED_ORIGINS is not set; CORS allows all origins ('*'). Set ALLOWED_ORIGINS to a comma-separated list of trusted origins in production.");
 }
 
+// Document at-rest encryption. When enabled, document payload fields
+// (title, description, content) are stored as encrypted envelopes in the
+// database files (see SECURITY.md). Routing metadata (owner, type,
+// subType, sharing flags) stays plaintext because access control depends
+// on it.
+let DOCUMENT_ENCRYPTION_ENABLED: boolean;
+if (process.env.DOCUMENT_ENCRYPTION_ENABLED)
+    DOCUMENT_ENCRYPTION_ENABLED = process.env.DOCUMENT_ENCRYPTION_ENABLED.toLowerCase() === "true";
+else
+    DOCUMENT_ENCRYPTION_ENABLED = false
+
+const documentEncryptionRuntime: {enabled: boolean, key?: string} = {enabled: false};
+if (DOCUMENT_ENCRYPTION_ENABLED) {
+    const envKey = process.env.DOCUMENT_ENCRYPTION_KEY;
+    if (envKey !== undefined && envKey.trim().length > 0) {
+        documentEncryptionRuntime.enabled = true;
+        documentEncryptionRuntime.key = envKey.trim();
+        winstonLogger.info("Document at-rest encryption is ENABLED (master key from DOCUMENT_ENCRYPTION_KEY).");
+    } else if (MEMORY_ONLY) {
+        documentEncryptionRuntime.enabled = true;
+        winstonLogger.warn("Document at-rest encryption is ENABLED with an ephemeral random key (MEMORY_ONLY): encrypted data becomes unreadable when the process exits.");
+    } else {
+        const resolved = resolveDocumentEncryptionKey({
+            env: process.env,
+            keyFilePath: "./db/.encryption-key",
+            logger: winstonLogger,
+            allowFileFallback: true,
+        });
+        documentEncryptionRuntime.enabled = true;
+        documentEncryptionRuntime.key = resolved.key;
+        winstonLogger.info(`Document at-rest encryption is ENABLED (master key source: ${resolved.source}).`);
+    }
+    winstonLogger.warn("Document at-rest encryption is ENABLED. Note: database exports (ZIP/JSON) still contain plaintext documents.");
+}
+
 let dbOptions: INeDbOptions = {
     inMemoryOnly: MEMORY_ONLY,
     filenamePrefix: PREFIX
@@ -87,7 +123,10 @@ if (ANONYMOUS_DOCUMENTS_ENABLED) {
 initOidcDatabases('./db', MEMORY_ONLY || ANONYMOUS_DOCUMENTS_ENABLED);
 setOidcAdapterLogger(winstonLogger);
 
-const dataManager = new NeDbWrapper(winstonLogger, dbOptions, {anonymousDocumentsEnabled: ANONYMOUS_DOCUMENTS_ENABLED});
+const dataManager = new NeDbWrapper(winstonLogger, dbOptions, {
+    anonymousDocumentsEnabled: ANONYMOUS_DOCUMENTS_ENABLED,
+    documentEncryption: documentEncryptionRuntime,
+});
 
 // SMTP / Email configuration
 const smtpConfig: SmtpConfig | null = process.env.SMTP_HOST

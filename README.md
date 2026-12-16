@@ -345,6 +345,23 @@ or in a `.env` file when running locally.
 | Variable                      | Description                                                                                                                       | Default |
 |-------------------------------|-----------------------------------------------------------------------------------------------------------------------------------|---------|
 | `ANONYMOUS_DOCUMENTS_ENABLED` | Enable anonymous document creation. When `true`, documents can be created with `anonymous: true` for structures in the allowlist. | `false` |
+| `DOCUMENT_ENCRYPTION_ENABLED` | Encrypt document payloads (title, description, content) at rest with AES-256-GCM. Existing documents are migrated at startup. See [Document Encryption at Rest](#document-encryption-at-rest). | `false` |
+| `DOCUMENT_ENCRYPTION_KEY`     | 32-byte master key (base64/base64url) for document encryption, e.g. `openssl rand -base64 32`. Required for encrypted restarts unless a key file exists. | – |
+
+##### Document Encryption at Rest
+
+When `DOCUMENT_ENCRYPTION_ENABLED=true`, document payloads are stored as
+encrypted envelopes in the database files; no plaintext titles, descriptions
+or content ever reach the disk. Access control metadata (owner, type, sharing
+flags) stays plaintext, the REST/WebSocket API keeps returning plaintext, and
+database exports remain plaintext as well.
+
+Provide the master key via `DOCUMENT_ENCRYPTION_KEY` (recommended). When
+unset, the server generates a key on first start and stores it in
+`db/.encryption-key`. Losing the key makes encrypted documents permanently
+unreadable. This feature protects against theft of the database files and
+other users — not against the server itself or its administrator; it is not
+end-to-end encryption. See SECURITY.md for the full threat model.
 
 #### Rate Limiting
 
