@@ -219,15 +219,24 @@ A fitting document structure for houses could look like this:
 ```
 
 #### Application in documents
-Documents using a document structure have to structure their content like this:
+A document is linked to a structure through its `type`/`subType` pair. The
+structured data itself is stored directly in `content` as a JSON object or
+array; the field names in `content` correspond to the `name` of the structure's
+data elements:
 ```
 {
+  "type": 1,
+  "subType": 0,
   "content": {
-    "structureID": [ID of used document structure],
-    "structuredData": [object structured as dictated by document structure]
+    "cityName": "Biel",
+    "inhabitants": 55000
   }
 }
 ```
+The server validates that `content` is an object or an array and does not
+enforce a per-field schema. An earlier draft of this document described a
+`{ structureID, structuredData }` envelope; that envelope is not required and
+is not used by the bundled UI or the DocPouch clients.
 
 ## Getting Started with Docker
 
