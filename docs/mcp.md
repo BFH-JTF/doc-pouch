@@ -85,7 +85,7 @@ can only access their own data; admins can access everything.
 | `list_documents`  | `{ query?: { type?, subType?, owner?, public?, shareWithGroup?, shareWithDepartment?, limit? } }`          | Defaults: `limit=100`, max `500`.                        |
 | `get_document`    | `{ id: string }`                                                                                           | Returns 404-style error if not accessible.               |
 | `create_document` | `{ type, subType, title, content, public, shareWithGroup, shareWithDepartment, description?, anonymous? }` | `anonymous=true` requires `ANONYMOUS_DOCUMENTS_ENABLED`. |
-| `update_document` | `{ id, title?, description?, content?, public?, shareWithGroup?, shareWithDepartment? }`                   | Owner/admin: all fields. Non-owner: content only.        |
+| `update_document` | `{ id, title?, description?, content?, public?, shareWithGroup?, shareWithDepartment? }`                   | Owner/admin: all fields. Non-owners: read-only.          |
 | `delete_document` | `{ id: string }`                                                                                           | Owner/admin only.                                        |
 
 ### Structures

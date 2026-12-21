@@ -91,7 +91,7 @@ paths:
         - adminAuth: [ ]
       responses:
         200:
-          description: List of all users
+          description: List of users. Administrators receive all users; non-administrators receive only their own profile.
           content:
             application/json:
               schema:
@@ -99,7 +99,7 @@ paths:
                 items:
                   $ref: "#/components/schemas/UserDisplay"
         401:
-          description: "User does not have access to full user list"
+          description: "Not authenticated"
 
   /users/update/{userID}:
     patch:
@@ -1456,7 +1456,7 @@ paths:
         404:
           description: "API key not found"
         401:
-          description: "Not authorized to delete this key"
+          description: "Not authenticated"
 
   /api-keys/admin/list:
     get:
