@@ -23,7 +23,7 @@ paths:
       tags:
         - administration
       requestBody:
-        description: "User credentials for authentication"
+        description: "User credentials for authentication. Alternatively, a `passkeyLoginToken` obtained from `POST /auth/passkey/authn/verify` may be supplied instead of name/password (passkey sign-in); the response is identical."
         required: true
         content:
           application/json:
@@ -1508,6 +1508,204 @@ paths:
         403:
           description: "Not authorized (admin only)"
 
+  /auth/passkey/register/options:
+    post:
+      summary: Start passkey enrollment
+      description: "Returns WebAuthn registration options (PublicKeyCredentialCreationOptionsJSON) for the authenticated user and binds the challenge to the caller via an HttpOnly cookie. The browser performs `navigator.credentials.create()` with these options."
+      tags:
+        - administration
+      security:
+        - userAuth: [ ]
+        - adminAuth: [ ]
+      responses:
+        200:
+          description: "Registration options"
+          content:
+            application/json:
+              schema:
+                type: object
+                description: "PublicKeyCredentialCreationOptionsJSON (see WebAuthn spec)"
+        401:
+          description: "Not authenticated"
+        503:
+          description: "Passkey support is disabled on this server"
+
+  /auth/passkey/register/verify:
+    post:
+      summary: Complete passkey enrollment
+      description: "Verifies the attestation produced by `navigator.credentials.create()` and stores the credential."
+      tags:
+        - administration
+      security:
+        - userAuth: [ ]
+        - adminAuth: [ ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  description: "Friendly name for the passkey"
+                attResp:
+                  type: object
+                  description: "RegistrationResponseJSON produced by @simplewebauthn/browser's startRegistration()"
+              required:
+                - attResp
+      responses:
+        200:
+          description: "Passkey enrolled"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  passkey:
+                    $ref: "#/components/schemas/PasskeySummary"
+        400:
+          description: "Verification failed (expired/redeemed challenge, bad attestation)"
+        409:
+          description: "This passkey is already registered"
+
+  /auth/passkey/list:
+    get:
+      summary: List the authenticated user's passkeys
+      tags:
+        - administration
+      security:
+        - userAuth: [ ]
+        - adminAuth: [ ]
+      responses:
+        200:
+          description: "Passkey summaries (no key material)"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PasskeySummary"
+        401:
+          description: "Not authenticated"
+
+  /auth/passkey/{passkeyId}:
+    patch:
+      summary: Rename a passkey
+      tags:
+        - administration
+      security:
+        - userAuth: [ ]
+        - adminAuth: [ ]
+      parameters:
+        - in: path
+          name: passkeyId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+              required:
+                - name
+      responses:
+        200:
+          description: "Renamed"
+        404:
+          description: "Passkey not found (or not owned by the caller)"
+    delete:
+      summary: Delete a passkey
+      tags:
+        - administration
+      security:
+        - userAuth: [ ]
+        - adminAuth: [ ]
+      parameters:
+        - in: path
+          name: passkeyId
+          required: true
+          schema:
+            type: string
+      responses:
+        200:
+          description: "Deleted"
+        404:
+          description: "Passkey not found (or not owned by the caller)"
+
+  /auth/passkey/authn/options:
+    post:
+      summary: Start passkey sign-in ceremony
+      description: "Returns WebAuthn authentication options. Without a body this targets discoverable (usernameless) credentials; with a `username` it targets that account's credentials (404 NO_PASSKEYS when none are enrolled)."
+      tags:
+        - administration
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+      responses:
+        200:
+          description: "Authentication options (PublicKeyCredentialRequestOptionsJSON)"
+          content:
+            application/json:
+              schema:
+                type: object
+        404:
+          description: "The named account has no enrolled passkeys (error: NO_PASSKEYS)"
+
+  /auth/passkey/authn/verify:
+    post:
+      summary: Complete passkey sign-in ceremony
+      description: "Verifies the assertion. On success returns a short-lived `loginToken` that must be redeemed at `POST /users/login` (as `passkeyLoginToken`) or `POST /interaction/:uid` (as `__passkey_login`)."
+      tags:
+        - administration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                  description: "Required when the ceremony was started with a username"
+                assertion:
+                  type: object
+                  description: "AuthenticationResponseJSON produced by @simplewebauthn/browser's startAuthentication()"
+              required:
+                - assertion
+      responses:
+        200:
+          description: "Assertion verified"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  loginToken:
+                    type: string
+                  accountId:
+                    type: string
+                  userName:
+                    type: string
+                  isAdmin:
+                    type: boolean
+        401:
+          description: "Verification failed"
+
 components:
   schemas:
     Document:
@@ -1781,6 +1979,9 @@ components:
           example: []
         auth:
           $ref: "#/components/schemas/WhoamiAuth"
+        passkeyCount:
+          type: number
+          description: "Number of passkeys enrolled for this account (additive field)"
       required:
         - _id
         - name
@@ -1892,9 +2093,38 @@ components:
           type: string
           example: "darths-secret"
           description: "Password is used as main authentication element"
+        passkeyLoginToken:
+          type: string
+          description: "Single-purpose token from POST /auth/passkey/authn/verify. When present it replaces name/password (passkey sign-in)."
       required:
         - name
         - password
+
+    PasskeySummary:
+      type: object
+      description: "Client-safe passkey metadata (no key material)"
+      properties:
+        _id:
+          type: string
+        name:
+          type: string
+        createdAt:
+          type: number
+          description: "Epoch milliseconds"
+        lastUsedAt:
+          type: number
+          description: "Epoch milliseconds"
+        transports:
+          type: array
+          items:
+            type: string
+        deviceType:
+          type: string
+          enum: [singleDevice, multiDevice]
+        backedUp:
+          type: boolean
+        aaguid:
+          type: string
 
     ErrorResponse:
       type: object

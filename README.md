@@ -343,6 +343,23 @@ or in a `.env` file when running locally.
 | `OIDC_COOKIE_KEY`               | Secret key used to sign OIDC session cookies. **Required in production** (`NODE_ENV=production` refuses to start without it). Unset in development: a random per-process key is used. | *(random per-process)*                        |
 | `OIDC_COOKIE_SECURE`            | Set to `true` when running the server directly with HTTPS. Leave unset when behind a TLS-terminating reverse proxy. | `false`                                       |
 
+#### Passkey Configuration
+
+Passkeys (WebAuthn) are an additional sign-in form factor for the same
+account — usable on the OIDC login page and the bundled admin UI login;
+passwords remain valid. Users enroll and manage passkeys in the admin UI
+(Menu → Passkeys). See `docs/authentication.md` ("Passkeys") for details.
+
+| Variable                        | Description                                                                                                         | Default                                       |
+|---------------------------------|---------------------------------------------------------------------------------------------------------------------|-----------------------------------------------|
+| `OIDC_PASSKEY_ENABLED`          | Master switch for passkey support. When `false`, every passkey endpoint answers `503`.                              | `true`                                        |
+| `OIDC_PASSKEY_RP_ID`            | WebAuthn RP ID (registrable domain). Defaults to the hostname of `OIDC_ISSUER`; must be set explicitly when the issuer is not a plain hostname (IP addresses are rejected by browsers). | *(hostname of `OIDC_ISSUER`)*                 |
+| `OIDC_PASSKEY_ORIGINS`          | Extra trusted ceremony origins (comma-separated) when users reach the server under a different origin than the issuer. | *(issuer origin)*                             |
+| `OIDC_PASSKEY_RP_NAME`          | Name shown in the browser's passkey dialogs.                                                                        | `DocPouch`                                    |
+| `OIDC_PASSKEY_CHALLENGE_TTL`    | Challenge validity in seconds.                                                                                      | `120`                                         |
+| `OIDC_PASSKEY_LOGIN_TOKEN_TTL`  | Lifetime of the single-purpose passkey login token in seconds.                                                      | `120`                                         |
+| `OIDC_PASSKEY_USER_VERIFICATION`| Whether the authenticator must verify the user: `required`, `preferred` or `discouraged`.                           | `preferred`                                   |
+
 #### MCP Configuration
 
 | Variable      | Description                                             | Default |
@@ -585,7 +602,10 @@ DocPouch supports three authentication methods:
 2. **API Keys** - Long-lived tokens for MCP clients and scripts, created via the admin UI
 3. **OIDC** - Standard OAuth2/OIDC flow with built-in login page
 
-See [`docs/authentication.md`](docs/authentication.md) for the full reference.
+Additionally, **passkeys (WebAuthn)** are available as an extra sign-in form
+factor for JWT and OIDC logins — enrolled and managed in the admin UI
+(Menu → Passkeys). See [`docs/authentication.md`](docs/authentication.md)
+for the full reference.
 
 ## OpenID Connect (OIDC)
 
