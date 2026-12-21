@@ -312,3 +312,45 @@ export async function cleanupOidcState(): Promise<void> {
         await seedInitialAccessToken(bootstrapToken);
     }
 }
+/**
+ * MCP over streamable HTTP requires the client to accept both
+ * application/json and text/event-stream, and the transport may answer
+ * tools/call as an SSE stream. These helpers send the required Accept
+ * header and unwrap the JSON-RPC message, so MCP assertions actually
+ * exercise the server instead of passing vacuously on a 406 response.
+ */
+export function mcpRequest(server: Server, method: string, params: any, token: string) {
+    return request(server)
+        .post('/mcp')
+        .send({
+            jsonrpc: '2.0',
+            id: 1,
+            method,
+            params,
+        })
+        .set('Authorization', `Bearer ${token}`)
+        .set('Accept', 'application/json, text/event-stream')
+        .set('Content-Type', 'application/json');
+}
+
+export function parseMcpBody(response: any): any {
+    const text = typeof response?.text === 'string' ? response.text : '';
+    if (text.includes('data:')) {
+        const dataLine = text.split('\n')
+            .map((line: string) => line.trim())
+            .filter((line: string) => line.startsWith('data:'))
+            .pop();
+        return JSON.parse(dataLine!.slice('data:'.length).trim());
+    }
+    return typeof response?.body === 'object' && response?.body !== null ? response.body : JSON.parse(text);
+}
+
+export async function mcpToolCall(server: Server, token: string, name: string, args: any): Promise<{text: string, isError: boolean}> {
+    const response = await mcpRequest(server, 'tools/call', {name, arguments: args}, token);
+    expect(response.status).toBe(200);
+    const body = parseMcpBody(response);
+    if (!body?.result) {
+        throw new Error(`MCP ${name} response lacked result: ${JSON.stringify(body).slice(0, 300)}`);
+    }
+    return {text: body.result?.content?.[0]?.text ?? '', isError: Boolean(body.result.isError)};
+}

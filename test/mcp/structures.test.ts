@@ -7,6 +7,7 @@ import {
     createTestUsers,
     cleanupTestDatabase,
     closeTestServer,
+    mcpToolCall,
 } from '../setup/testSetup.js';
 
 describe('MCP Structure Tools', () => {
@@ -34,40 +35,20 @@ describe('MCP Structure Tools', () => {
         await closeTestServer(networkManager);
     });
 
-    async function mcpRequest(method: string, params: any, token: string) {
-        return request(server)
-            .post('/mcp')
-            .send({
-                jsonrpc: '2.0',
-                id: 1,
-                method,
-                params,
-            })
-            .set('Authorization', `Bearer ${token}`)
-            .set('Content-Type', 'application/json');
-    }
-
     test('list_structures returns empty list initially', async () => {
-        const response = await mcpRequest('tools/call', {
-            name: 'list_structures',
-            arguments: {},
-        }, adminToken);
-        expect(response.status).not.toBe(401);
+        const {text, isError} = await mcpToolCall(server, adminToken, 'list_structures', {});
+        expect(isError).toBe(false);
+        expect(JSON.parse(text)).toEqual([]);
     });
 
     test('non-admin cannot create structure', async () => {
-        const response = await mcpRequest('tools/call', {
-            name: 'create_structure',
-            arguments: {
-                name: 'Forbidden',
-                fields: [{name: 'f1', type: 'text'}],
-            },
-        }, userToken);
-        expect(response.status).not.toBe(401);
-        const body = typeof response.body === 'object' ? response.body : JSON.parse(response.text);
-        const content = body?.result?.content?.[0]?.text;
-        if (content) {
-            expect(content).toContain('admin access required');
-        }
+        const {text, isError} = await mcpToolCall(server, userToken, 'create_structure', {
+            name: 'Forbidden',
+            type: 60,
+            subType: 0,
+            fields: [{name: 'f1', type: 'text'}],
+        });
+        expect(isError).toBe(true);
+        expect(text).toContain('admin access required');
     });
 });

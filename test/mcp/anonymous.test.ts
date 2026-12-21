@@ -7,6 +7,7 @@ import {
     createTestUsers,
     cleanupTestDatabase,
     closeTestServer,
+    mcpToolCall,
 } from '../setup/testSetup.js';
 
 describe('MCP Anonymous Documents', () => {
@@ -14,9 +15,10 @@ describe('MCP Anonymous Documents', () => {
     let networkManager: NetworkManager;
     let dataManager: NeDbWrapper;
     let adminToken: string;
+    let userToken: string;
 
     beforeAll(async () => {
-        const setup = await setupTestServer({anonymousDocumentsEnabled: false});
+        const setup = await setupTestServer();
         server = setup.server;
         networkManager = setup.networkManager;
         dataManager = setup.dataManager;
@@ -26,52 +28,25 @@ describe('MCP Anonymous Documents', () => {
         await cleanupTestDatabase(dataManager);
         const users = await createTestUsers(dataManager);
         adminToken = users.adminToken;
-
-        await dataManager.structures.add({
-            type: 10,
-            subType: 20,
-            name: 'Test Structure',
-            description: 'Test',
-            fields: [],
-        });
+        userToken = users.userToken;
     });
 
     afterAll(async () => {
         await closeTestServer(networkManager);
     });
 
-    async function mcpRequest(method: string, params: any, token: string) {
-        return request(server)
-            .post('/mcp')
-            .send({
-                jsonrpc: '2.0',
-                id: 1,
-                method,
-                params,
-            })
-            .set('Authorization', `Bearer ${token}`)
-            .set('Content-Type', 'application/json');
-    }
-
     test('create_document with anonymous=true returns ANONYMOUS_DOCUMENTS_DISABLED when disabled', async () => {
-        const response = await mcpRequest('tools/call', {
-            name: 'create_document',
-            arguments: {
-                type: 10,
-                subType: 20,
-                title: 'Anon Doc',
-                content: {text: 'secret'},
-                public: false,
-                shareWithGroup: false,
-                shareWithDepartment: false,
-                anonymous: true,
-            },
-        }, adminToken);
-        expect(response.status).not.toBe(401);
-        const body = typeof response.body === 'object' ? response.body : JSON.parse(response.text);
-        const content = body?.result?.content?.[0]?.text;
-        if (content) {
-            expect(content).toContain('ANONYMOUS_DOCUMENTS_DISABLED');
-        }
+        const {text, isError} = await mcpToolCall(server, adminToken, 'create_document', {
+            type: 10,
+            subType: 20,
+            title: 'Anon Doc',
+            content: {text: 'secret'},
+            public: false,
+            shareWithGroup: false,
+            shareWithDepartment: false,
+            anonymous: true,
+        });
+        expect(isError).toBe(true);
+        expect(text).toContain('ANONYMOUS_DOCUMENTS_DISABLED');
     });
 });
