@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
-import { startAuthentication } from '@simplewebauthn/browser';
+import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import DbPouchClient from "docpouch-client";
 import oidcBanner from '../assets/oidc-banner.jpg';
 import type {I_LoginResponse} from "docpouch-client";
@@ -44,38 +44,19 @@ async function handlePasskeyLogin() {
   errorMessage.value = '';
   try {
     // Discoverable ceremony first: no username needed when the authenticator
-    // holds a resident credential for this site.
-    const optionsResponse = await fetch('/auth/passkey/authn/options', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({}),
-    });
-    if (optionsResponse.status === 404) {
+    // holds a resident credential for this site. A `null` answer means the
+    // account has no passkeys (or is unknown).
+    const options = await props.apiClient.getPasskeyAuthenticationOptions();
+    if (options === null) {
       errorMessage.value = 'No passkey is enrolled for your account. Sign in with your password and add one under Menu → Passkeys.';
       return;
     }
-    if (!optionsResponse.ok) {
-      errorMessage.value = 'Passkey sign-in is not available right now. Please use your password.';
-      return;
-    }
-    const optionsJSON = await optionsResponse.json();
-    const assertion = await startAuthentication({optionsJSON});
-    const verifyResponse = await fetch('/auth/passkey/authn/verify', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({assertion}),
+    const assertion = await startAuthentication({
+      optionsJSON: options as PublicKeyCredentialRequestOptionsJSON,
     });
-    if (!verifyResponse.ok) {
-      errorMessage.value = 'Passkey sign-in failed. Please use your password or try again.';
-      return;
-    }
-    const verification = await verifyResponse.json();
-    if (!verification?.ok || !verification.loginToken) {
-      errorMessage.value = 'Passkey sign-in failed. Please use your password or try again.';
-      return;
-    }
-    // Redeem the login token for a regular JWT session.
-    let loginInfo = await props.apiClient.login({passkeyLoginToken: verification.loginToken} as any);
+    // Verifies the assertion and redeems the loginToken for the regular JWT
+    // session in one call (same session state as a password login).
+    let loginInfo = await props.apiClient.loginWithPasskey(assertion);
     if (loginInfo && loginInfo.token !== null) {
       emit('login-success', loginInfo);
       emit('update:show', false);

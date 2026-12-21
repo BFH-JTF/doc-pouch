@@ -33,7 +33,7 @@
     "archiver": "^8.0.0",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.6",
-    "docpouch-client": "^1.4.0",
+    "docpouch-client": "^1.5.0",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.6",

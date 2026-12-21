@@ -24,7 +24,10 @@ export default {
     // Allow relative TS imports written with ".js" suffix
     moduleNameMapper: {
         '^(\\.{1,2}/.*)\\.js$': '$1',
-        '^docpouch-client$': '<rootDir>/test/mocks/docpouch-client.js'
+        '^docpouch-client$': '<rootDir>/test/mocks/docpouch-client.js',
+        // Escape hatch for tests that exercise the REAL published client
+        // package against the server (see passkey.client.test.ts).
+        '^docpouch-client-real$': '<rootDir>/node_modules/docpouch-client/dist/index.js'
     },
 
 

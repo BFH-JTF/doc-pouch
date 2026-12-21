@@ -19,13 +19,13 @@
           {{ successMessage }}
         </v-alert>
 
-        <v-alert v-if="!browserSupported" class="mb-4" type="info" variant="tonal">
-          This browser does not support passkeys (WebAuthn). You can still view existing
-          passkeys, but enrollment requires a browser with platform authenticator support
-          (Touch ID, Windows Hello, or a hardware security key).
+        <v-alert v-if="!browserSupported || !serverSupported" class="mb-4" type="info" variant="tonal">
+          {{ !serverSupported
+              ? 'Passkey support is disabled on this server.'
+              : 'This browser does not support passkeys (WebAuthn). You can still view existing passkeys, but enrollment requires a browser with platform authenticator support (Touch ID, Windows Hello, or a hardware security key).' }}
         </v-alert>
 
-        <v-form v-if="browserSupported" ref="form" v-model="formValid" @submit.prevent="enrollPasskey">
+        <v-form v-if="browserSupported && serverSupported" ref="form" v-model="formValid" @submit.prevent="enrollPasskey">
           <v-row align="center">
             <v-col cols="12" sm="9">
               <v-text-field
@@ -129,9 +129,9 @@
 
 <script lang="ts" setup>
 import { ref, watch, onMounted, computed } from 'vue';
-import { startRegistration } from '@simplewebauthn/browser';
+import { startRegistration, type PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
 import DbPouchClient from "docpouch-client";
-import type {I_PasskeySummary} from "../../../types.js";
+import type {I_PasskeySummary} from "docpouch-client";
 
 const props = defineProps<{
   show: boolean;
@@ -152,7 +152,10 @@ const isEnrolling = ref(false);
 const isDeleting = ref(false);
 const formValid = ref(false);
 const loading = ref(false);
+// WebAuthn support in the browser vs. passkey support on the server
+// (a server without passkey support answers "API error: 503").
 const browserSupported = ref(true);
+const serverSupported = ref(true);
 const editingId = ref<string | null>(null);
 const editName = ref('');
 const confirmDelete = ref<I_PasskeySummary | null>(null);
@@ -190,34 +193,34 @@ watch(dialogVisible, (newValue) => {
   emit('update:show', newValue);
 });
 
-function authHeaders(): Record<string, string> {
-  return {
-    'Content-Type': 'application/json',
-    'Authorization': `Bearer ${props.apiClient.getToken()}`
-  };
+function isPasskeyDisabledError(error: unknown): boolean {
+    return error instanceof Error && error.message.includes('503');
+}
+
+function describeError(error: unknown, fallback: string): string {
+    if (isPasskeyDisabledError(error)) {
+        serverSupported.value = false;
+        return 'Passkey support is disabled on this server.';
+    }
+    return error instanceof Error && error.message ? error.message : fallback;
 }
 
 function formatDate(timestamp?: number): string {
-  if (!timestamp) return '';
-  const date = new Date(timestamp);
-  return date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+    if (!timestamp) return '';
+    const date = new Date(timestamp);
+    return date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
 }
 
 async function loadPasskeys() {
-  loading.value = true;
-  try {
-    const response = await fetch('/auth/passkey/list', {headers: authHeaders()});
-    if (response.ok) {
-      passkeys.value = await response.json();
-    } else if (response.status === 503) {
-      browserSupported.value = false;
+    loading.value = true;
+    try {
+        passkeys.value = await props.apiClient.listPasskeys();
+    } catch (error) {
+        console.error('Failed to load passkeys:', error);
+        errorMessage.value = describeError(error, 'Failed to load passkeys');
+    } finally {
+        loading.value = false;
     }
-  } catch (error) {
-    console.error('Failed to load passkeys:', error);
-    errorMessage.value = 'Failed to load passkeys';
-  } finally {
-    loading.value = false;
-  }
 }
 
 async function enrollPasskey() {
@@ -229,35 +232,22 @@ async function enrollPasskey() {
 
   try {
     const name = newPasskeyName.value.trim();
-    const optionsResponse = await fetch('/auth/passkey/register/options', {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({})
+    const optionsJSON = await props.apiClient.getPasskeyRegistrationOptions();
+    const attestation = await startRegistration({
+      optionsJSON: optionsJSON as PublicKeyCredentialCreationOptionsJSON,
     });
-    if (!optionsResponse.ok) {
-      const error = await optionsResponse.json().catch(() => ({error: 'Failed to start passkey enrollment'}));
-      throw new Error(error.error || 'Failed to start passkey enrollment');
-    }
-    const optionsJSON = await optionsResponse.json();
-    const attestation = await startRegistration({optionsJSON});
-    const verifyResponse = await fetch('/auth/passkey/register/verify', {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({name, attResp: attestation})
-    });
-    if (!verifyResponse.ok) {
-      const error = await verifyResponse.json().catch(() => ({error: 'Passkey enrollment could not be verified'}));
-      throw new Error(error.error || 'Passkey enrollment could not be verified');
-    }
+    await props.apiClient.createPasskey(name, attestation);
     successMessage.value = `Passkey "${name}" was enrolled. You can now use it to sign in.`;
     newPasskeyName.value = '';
     await loadPasskeys();
     emit('changed');
   } catch (error: any) {
     console.error('Passkey enrollment failed:', error);
-    errorMessage.value = error?.name === 'NotAllowedError'
-        ? 'Passkey enrollment was cancelled.'
-        : (error?.message || 'Passkey enrollment failed');
+    if (error?.name === 'NotAllowedError') {
+        errorMessage.value = 'Passkey enrollment was cancelled.';
+    } else {
+        errorMessage.value = describeError(error, 'Passkey enrollment failed');
+    }
   } finally {
     isEnrolling.value = false;
   }
@@ -276,40 +266,24 @@ function cancelRename() {
 async function saveRename(passkey: I_PasskeySummary) {
   if (editName.value.trim().length < 2) return;
   try {
-    const response = await fetch(`/auth/passkey/${encodeURIComponent(passkey._id)}`, {
-      method: 'PATCH',
-      headers: authHeaders(),
-      body: JSON.stringify({name: editName.value.trim()})
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({error: 'Failed to rename passkey'}));
-      throw new Error(error.error || 'Failed to rename passkey');
-    }
-    passkey.name = editName.value.trim();
+    passkey.name = (await props.apiClient.renamePasskey(passkey._id, editName.value.trim())).name;
     editingId.value = null;
     emit('changed');
   } catch (error: any) {
-    errorMessage.value = error?.message || 'Failed to rename passkey';
+    errorMessage.value = describeError(error, 'Failed to rename passkey');
   }
 }
 
 async function deletePasskey(passkey: I_PasskeySummary) {
   isDeleting.value = true;
   try {
-    const response = await fetch(`/auth/passkey/${encodeURIComponent(passkey._id)}`, {
-      method: 'DELETE',
-      headers: authHeaders()
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({error: 'Failed to delete passkey'}));
-      throw new Error(error.error || 'Failed to delete passkey');
-    }
+    await props.apiClient.removePasskey(passkey._id);
     successMessage.value = `Passkey "${passkey.name}" was deleted.`;
     confirmDelete.value = null;
     await loadPasskeys();
     emit('changed');
   } catch (error: any) {
-    errorMessage.value = error?.message || 'Failed to delete passkey';
+    errorMessage.value = describeError(error, 'Failed to delete passkey');
   } finally {
     isDeleting.value = false;
   }
