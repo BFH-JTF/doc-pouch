@@ -1,3 +1,9 @@
+## [2.0.1](https://github.com/BFH-JTF/doc-pouch/compare/v2.0.0...v2.0.1) (2026-12-21)
+
+### Bug Fixes
+
+* **mcp:** report document authorization failures as 403 with actionable messages ([f5ac995](https://github.com/BFH-JTF/doc-pouch/commit/f5ac995ecb6d38f2809f475c8f19efdc4febb187)), closes [#186](https://github.com/BFH-JTF/doc-pouch/issues/186) [#186](https://github.com/BFH-JTF/doc-pouch/issues/186)
+
 # [2.0.0](https://github.com/BFH-JTF/doc-pouch/compare/v1.31.1...v2.0.0) (2026-12-15)
 
 * fix!: reject content updates from shared document readers ([89de672](https://github.com/BFH-JTF/doc-pouch/commit/89de6727c61c9c1fd33369a05088cbc438090708))
