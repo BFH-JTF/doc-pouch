@@ -147,6 +147,95 @@
         .client-info.hidden {
             display: none;
         }
+
+        .passkey-section {
+            margin-top: 20px;
+        }
+
+        .divider {
+            display: flex;
+            align-items: center;
+            text-align: center;
+            color: #999;
+            font-size: 12px;
+            margin: 20px 0 16px;
+        }
+
+        .divider::before,
+        .divider::after {
+            content: "";
+            flex: 1;
+            border-bottom: 1px solid #e0e0e0;
+        }
+
+        .divider span {
+            padding: 0 10px;
+        }
+
+        .passkey-button {
+            background: white;
+            color: #444;
+            border: 2px solid #667eea;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+
+        .passkey-button:hover {
+            background: #f4f5ff;
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.25);
+        }
+
+        .passkey-note {
+            font-size: 12px;
+            color: #888;
+            text-align: center;
+            margin-top: 12px;
+        }
+
+        .passkey-username {
+            display: none;
+            margin-bottom: 12px;
+        }
+
+        .passkey-username.show {
+            display: block;
+        }
+
+        .passkey-link {
+            background: none;
+            border: none;
+            color: #667eea;
+            font-size: 13px;
+            width: 100%;
+            padding: 4px;
+            margin-top: 8px;
+            cursor: pointer;
+            text-decoration: underline;
+            box-shadow: none;
+            font-weight: 400;
+        }
+
+        .passkey-link:hover {
+            transform: none;
+            box-shadow: none;
+            color: #4b5bd6;
+        }
+
+        .passkey-status {
+            background: #fff3cd;
+            color: #856404;
+            padding: 12px;
+            border-radius: 8px;
+            margin-bottom: 12px;
+            font-size: 13px;
+            display: none;
+        }
+
+        .passkey-status.show {
+            display: block;
+        }
     </style>
 </head>
 <body>
@@ -180,10 +269,40 @@
 
         <button id="submitButton" type="submit">Sign In</button>
     </form>
+
+    <div id="passkeySection" class="passkey-section" hidden>
+        <div class="divider"><span>or</span></div>
+
+        <div id="passkeyStatus" class="passkey-status"></div>
+
+        <button id="passkeyButton" class="passkey-button" type="button">
+            <svg fill="currentColor" height="20" viewBox="0 0 24 24" width="20">
+                <path d="M17 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm-2-6a6 6 0 0 0-6 6v6.34a4.5 4.5 0 1 0 5 4.5V8a1 1 0 0 0-2 0v8.16a2.5 2.5 0 1 1-2 0V8a4 4 0 1 1 8 0v5.59a3 3 0 1 0 2 2.82V8a6 6 0 0 0-5-6z"/>
+            </svg>
+            Sign in with a passkey
+        </button>
+
+        <div id="passkeyUsernameGroup" class="passkey-username">
+            <input id="passkeyUsername" autocomplete="username webauthn" placeholder="Username" type="text">
+        </div>
+
+        <button id="passkeyAccountButton" class="passkey-link" type="button">
+            Use a passkey for a specific account
+        </button>
+        <button id="passkeyAccountSubmit" class="passkey-link" style="display: none;" type="button">
+            Continue with passkey
+        </button>
+
+        <p class="passkey-note">Your passkey stays on this device.</p>
+    </div>
 </div>
 
+<script nonce="__NONCE__" src="/auth/passkey/client.js"></script>
 <script nonce="__NONCE__">
     const UID = '__UID__';
+    const PASSKEY_ENABLED = __PASSKEY_ENABLED__ === true;
+    const PASSKEY_RP_ID = '__PASSKEY_RP_ID__';
+    const PASSKEY_ORIGINS = __PASSKEY_ORIGINS__;
 
     // Display client info if available
     async function loadInteractionDetails() {
@@ -216,6 +335,119 @@
         submitButton.disabled = true;
         submitButton.textContent = 'Signing in...';
     });
+
+    // ------------------------------------------------------------------
+    // Passkey sign-in
+    // ------------------------------------------------------------------
+    (function setupPasskeys() {
+        const section = document.getElementById('passkeySection');
+        if (!PASSKEY_ENABLED) return;
+        const webauthn = window.SimpleWebAuthnBrowser;
+        const supported = !!webauthn
+            && typeof window.PublicKeyCredential !== 'undefined'
+            && !!navigator.credentials;
+        if (!supported) return;
+        section.hidden = false;
+
+        const status = document.getElementById('passkeyStatus');
+        const showStatus = (message) => {
+            status.textContent = message;
+            status.classList.add('show');
+        };
+        const setBusy = (busy, button) => {
+            const target = button || document.getElementById('passkeyButton');
+            target.disabled = busy;
+            if (busy) {
+                target.dataset.label = target.textContent;
+                target.textContent = 'Waiting for authenticator...';
+            } else if (target.dataset.label) {
+                target.textContent = target.dataset.label;
+            }
+        };
+
+        async function runCeremony(username, button) {
+            try {
+                setBusy(true, button);
+                status.classList.remove('show');
+
+                const optionsResponse = await fetch('/auth/passkey/authn/options', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(username ? {username} : {}),
+                });
+                if (optionsResponse.status === 404) {
+                    showStatus('No passkey is enrolled for this account. Sign in with your password to enroll one.');
+                    return;
+                }
+                if (!optionsResponse.ok) {
+                    showStatus('Passkey sign-in is not available right now. Use your password.');
+                    return;
+                }
+                const optionsJSON = await optionsResponse.json();
+                const assertion = await webauthn.startAuthentication({optionsJSON});
+                const verifyResponse = await fetch('/auth/passkey/authn/verify', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(username ? {username, assertion} : {assertion}),
+                });
+                if (!verifyResponse.ok) {
+                    showStatus('Passkey sign-in did not work. Try again or use your password.');
+                    return;
+                }
+                const result = await verifyResponse.json();
+                if (!result.ok || !result.loginToken) {
+                    showStatus('Passkey sign-in did not work. Try again or use your password.');
+                    return;
+                }
+                // Redeem the loginToken through the interaction form POST so
+                // the OIDC flow completes server-side.
+                const form = document.createElement('form');
+                form.method = 'POST';
+                form.action = `/interaction/${UID}`;
+                const input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = '__passkey_login';
+                input.value = result.loginToken;
+                form.appendChild(input);
+                document.body.appendChild(form);
+                form.submit();
+            } catch (err) {
+                // User cancelled the ceremony or the authenticator failed:
+                // collapse back to the password form.
+                showStatus('Passkey sign-in was cancelled or failed. Use your password or try again.');
+                console.error('Passkey ceremony failed:', err);
+            } finally {
+                setBusy(false, button);
+            }
+        }
+
+        document.getElementById('passkeyButton').addEventListener('click', (event) => {
+            runCeremony(undefined, event.currentTarget);
+        });
+
+        const accountButton = document.getElementById('passkeyAccountButton');
+        const accountSubmit = document.getElementById('passkeyAccountSubmit');
+        const usernameGroup = document.getElementById('passkeyUsernameGroup');
+        accountButton.addEventListener('click', () => {
+            usernameGroup.classList.add('show');
+            accountButton.style.display = 'none';
+            accountSubmit.style.display = 'block';
+            document.getElementById('passkeyUsername').focus();
+        });
+        accountSubmit.addEventListener('click', () => {
+            const username = document.getElementById('passkeyUsername').value.trim();
+            if (!username) {
+                showStatus('Enter your username first.');
+                return;
+            }
+            runCeremony(username, accountSubmit);
+        });
+        document.getElementById('passkeyUsername').addEventListener('keyup', (event) => {
+            if (event.key === 'Enter') {
+                accountSubmit.click();
+            }
+        });
+    })();
 </script>
 </body>
 </html>

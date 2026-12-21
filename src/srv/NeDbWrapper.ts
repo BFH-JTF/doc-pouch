@@ -20,6 +20,7 @@ import ApiKeyManager from "./ApiKeyManager.js";
 import EmailService from "./EmailService.js";
 import {stripUserPasswords, normalizeOidcGroups} from "./userSanitizer.js";
 import {type Role, effectiveRole, hasRole, isAssignableRole} from "./roles.js";
+import type {I_PasskeyEntry} from "../types.js";
 
 
 // Type declaration to help TypeScript understand Nedb constructor
@@ -50,6 +51,7 @@ export interface IDatabaseExportData {
     structures: any[];
     anonymousStructures?: any[];
     protectedStructures?: any[];
+    passkeys?: any[];
 }
 
 /**
@@ -72,6 +74,7 @@ export default class NeDbWrapper {
     protectedStructures: CustomStore
     apiKeys: any
     passwordResetTokens: CustomStore
+    passkeys: CustomStore
     logger: winston.Logger
     saltRounds: number = 10;
     emailService: EmailService;
@@ -117,6 +120,10 @@ export default class NeDbWrapper {
             this.protectedStructures = new CustomStore(undefined,
                 "Protected Structures", "Structure type/subType pairs whose documents require a minimum role")
             this.protectedStructures.datastore.setAutocompactionInterval(1000 * 60 * 30);
+            this.passkeys = new CustomStore(undefined,
+                "Passkeys", "Collection of WebAuthn passkey credentials")
+            this.passkeys.datastore.setAutocompactionInterval(1000 * 60 * 5);
+            this.ensurePasskeyIndexes();
         } else {
             this.logger.info("Using database files in " + this.dbPath);
             if (this.filenamePrefix === undefined)
@@ -144,6 +151,10 @@ export default class NeDbWrapper {
             this.protectedStructures = new CustomStore(`${this.dbPath}/${this.filenamePrefix}protected-structures.db`,
                 "Protected Structures", "Structure type/subType pairs whose documents require a minimum role")
             this.protectedStructures.datastore.setAutocompactionInterval(1000 * 60 * 30);
+            this.passkeys = new CustomStore(`${this.dbPath}/${this.filenamePrefix}passkeys.db`,
+                "Passkeys", "Collection of WebAuthn passkey credentials")
+            this.passkeys.datastore.setAutocompactionInterval(1000 * 60 * 5);
+            this.ensurePasskeyIndexes();
         }
         this.initializationPromise = this.initializeDatabase();
     }
@@ -161,12 +172,13 @@ export default class NeDbWrapper {
     }
 
     async exportAllData(): Promise<IDatabaseExportData> {
-        const [users, documents, structures, anonymousStructures, protectedStructures] = await Promise.all([
+        const [users, documents, structures, anonymousStructures, protectedStructures, passkeys] = await Promise.all([
             this.users.query({}),
             this.documents.query({}),
             this.structures.query({}),
             this.anonymousStructures.query({}),
             this.protectedStructures.query({}),
+            this.passkeys.query({}),
         ]);
 
         return {
@@ -175,6 +187,7 @@ export default class NeDbWrapper {
             structures,
             anonymousStructures,
             protectedStructures,
+            passkeys,
         };
     }
 
@@ -187,6 +200,7 @@ export default class NeDbWrapper {
         this.protectedStructures.datastore.stopAutocompaction();
         this.apiKeys.stopAutocompaction();
         this.passwordResetTokens.datastore.stopAutocompaction();
+        this.passkeys.datastore.stopAutocompaction();
     }
 
     isInMemoryOnly(): boolean {
@@ -631,6 +645,178 @@ export default class NeDbWrapper {
                 })
                 .catch(() => resolve(null));
         });
+    }
+
+    getUserByName(name: string): Promise<I_UserEntry | null> {
+        return new Promise((resolve) => {
+            this.users.query({name: name})
+                .then((result) => {
+                    if (result.length > 0)
+                        resolve(result[0] as I_UserEntry);
+                    else
+                        resolve(null);
+                })
+                .catch(() => resolve(null));
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Passkeys (WebAuthn credentials)
+    // ------------------------------------------------------------------
+
+    private ensurePasskeyIndexes(): void {
+        // Credential IDs are globally unique per RP: a duplicate insert is a
+        // bug (the enrollment flow rejects re-registration up front), the
+        // index is the last line of defense.
+        try {
+            this.passkeys.datastore.ensureIndex({fieldName: "credentialID", unique: true}, () => undefined);
+        } catch {
+            // Index creation is best-effort; duplicate detection also
+            // happens explicitly in createPasskey.
+        }
+    }
+
+    async createPasskey(passkey: Omit<I_PasskeyEntry, "_id">): Promise<I_PasskeyEntry> {
+        if (await this.getPasskeyByCredentialId(passkey.credentialID)) {
+            throw new Error("DUPLICATE_CREDENTIAL");
+        }
+        return new Promise((resolve, reject) => {
+            this.passkeys.datastore.insert(passkey, (err: Error | null, doc: any) => {
+                if (err) reject(err);
+                else resolve(doc as I_PasskeyEntry);
+            });
+        });
+    }
+
+    async listPasskeysForUser(userId: string): Promise<I_PasskeyEntry[]> {
+        return new Promise((resolve) => {
+            this.passkeys.datastore.find({userId})
+                .sort({createdAt: 1})
+                .exec((err: Error | null, docs: any[]) => {
+                    resolve(err || !docs ? [] : docs as I_PasskeyEntry[]);
+                });
+        });
+    }
+
+    async countPasskeysForUser(userId: string): Promise<number> {
+        return this.passkeys.count({userId});
+    }
+
+    async getPasskeyByCredentialId(credentialID: string): Promise<I_PasskeyEntry | null> {
+        return new Promise((resolve) => {
+            this.passkeys.datastore.findOne({credentialID}, (err: Error | null, doc: any) => {
+                resolve(err || !doc ? null : doc as I_PasskeyEntry);
+            });
+        });
+    }
+
+    async updatePasskeyCounter(passkeyId: string, counter: number, lastUsedAt: number): Promise<void> {
+        await new Promise<void>((resolve, reject) => {
+            this.passkeys.datastore.update({_id: passkeyId}, {$set: {counter, lastUsedAt}}, {}, (err: Error | null) => {
+                if (err) reject(err);
+                else resolve();
+            });
+        });
+    }
+
+    async renamePasskey(passkeyId: string, userId: string, name: string): Promise<I_PasskeyEntry | null> {
+        const existing = await new Promise<any[]>((resolve) => {
+            this.passkeys.datastore.find({_id: passkeyId, userId}, (err: Error | null, docs: any[]) => {
+                resolve(err || !docs ? [] : docs);
+            });
+        });
+        if (existing.length === 0) {
+            return null;
+        }
+        await new Promise<void>((resolve, reject) => {
+            this.passkeys.datastore.update({_id: passkeyId, userId}, {$set: {name}}, {}, (err: Error | null) => {
+                if (err) reject(err);
+                else resolve();
+            });
+        });
+        return {...existing[0], name} as I_PasskeyEntry;
+    }
+
+    async deletePasskey(passkeyId: string, userId: string): Promise<boolean> {
+        return new Promise((resolve) => {
+            this.passkeys.datastore.remove({_id: passkeyId, userId}, {multi: false}, (err: Error | null, n: number) => {
+                resolve(!err && n > 0);
+            });
+        });
+    }
+
+    async deletePasskeyById(passkeyId: string): Promise<boolean> {
+        return new Promise((resolve) => {
+            this.passkeys.datastore.remove({_id: passkeyId}, {multi: false}, (err: Error | null, n: number) => {
+                resolve(!err && n > 0);
+            });
+        });
+    }
+
+    /**
+     * Imports a passkey collection from a database export. Records are
+     * matched on `credentialID`: existing credentials are updated in
+     * `replace` mode and skipped otherwise, mirroring the anonymous- and
+     * protected-structure import semantics.
+     */
+    async importPasskeys(data: any[], mode: ImportMode = "replace"): Promise<{ created: number; updated: number; skipped: number }> {
+        let created = 0;
+        let updated = 0;
+        let skipped = 0;
+        for (const entry of data) {
+            if (!entry || typeof entry !== "object"
+                || typeof entry.credentialID !== "string"
+                || typeof entry.userId !== "string"
+                || typeof entry.publicKey !== "string") {
+                skipped++;
+                continue;
+            }
+            const existing = await this.getPasskeyByCredentialId(entry.credentialID);
+            if (existing) {
+                if (mode === "replace") {
+                    await new Promise<void>((resolve, reject) => {
+                        this.passkeys.datastore.update({_id: existing._id}, {
+                            $set: {
+                                userId: entry.userId,
+                                name: typeof entry.name === "string" ? entry.name : existing.name,
+                                publicKey: entry.publicKey,
+                                counter: typeof entry.counter === "number" ? entry.counter : existing.counter,
+                                transports: Array.isArray(entry.transports) ? entry.transports : existing.transports,
+                                deviceType: entry.deviceType ?? existing.deviceType,
+                                backedUp: typeof entry.backedUp === "boolean" ? entry.backedUp : existing.backedUp,
+                                aaguid: entry.aaguid ?? existing.aaguid,
+                                createdAt: typeof entry.createdAt === "number" ? entry.createdAt : existing.createdAt,
+                                lastUsedAt: typeof entry.lastUsedAt === "number" ? entry.lastUsedAt : existing.lastUsedAt,
+                            }
+                        }, {}, (err: Error | null) => {
+                            if (err) reject(err);
+                            else resolve();
+                        });
+                    });
+                    updated++;
+                } else {
+                    skipped++;
+                }
+                continue;
+            }
+            if (mode === "replace" || mode === "add") {
+                const {_id: _ignored, ...record} = entry;
+                await new Promise<void>((resolve, reject) => {
+                    this.passkeys.datastore.insert({
+                        ...record,
+                        counter: typeof entry.counter === "number" ? entry.counter : 0,
+                        createdAt: typeof entry.createdAt === "number" ? entry.createdAt : Date.now(),
+                    }, (err: Error | null) => {
+                        if (err) reject(err);
+                        else resolve();
+                    });
+                });
+                created++;
+            } else {
+                skipped++;
+            }
+        }
+        return {created, updated, skipped};
     }
 
     async createPasswordResetToken(userId: string): Promise<string> {

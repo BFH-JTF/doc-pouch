@@ -40,6 +40,41 @@ export interface I_ApiKeyCreated {
     expiresAt?: number;
 }
 
+// Passkey (WebAuthn) related types. Passkeys are an alternative sign-in
+// form factor for the same account; the password stays a valid first
+// factor. Credentials live in their own `passkeys` NeDB collection.
+
+/**
+ * Stored credential record (`passkeys` collection). The public key is the
+ * COSE key as returned by `verifyRegistrationResponse`, base64url-encoded.
+ */
+export interface I_PasskeyEntry {
+    _id: string;
+    userId: string;
+    name: string;
+    credentialID: string; // base64url credential id
+    publicKey: string; // base64url COSE public key
+    counter: number;
+    transports?: string[];
+    deviceType?: 'singleDevice' | 'multiDevice';
+    backedUp?: boolean;
+    aaguid?: string;
+    createdAt: number;
+    lastUsedAt?: number;
+}
+
+/** Client-safe view of a passkey (no key material). */
+export interface I_PasskeySummary {
+    _id: string;
+    name: string;
+    createdAt: number;
+    lastUsedAt?: number;
+    transports?: string[];
+    deviceType?: 'singleDevice' | 'multiDevice';
+    backedUp?: boolean;
+    aaguid?: string;
+}
+
 // User related types
 
 export interface I_Client {
