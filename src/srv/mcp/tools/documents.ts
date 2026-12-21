@@ -133,7 +133,7 @@ export function registerDocumentTools(
     });
 
     server.registerTool('update_document', {
-        description: 'Update an existing docPouch document. Owner/admin can update all fields except owner. Non-owners can only update content.',
+        description: 'Update an existing docPouch document. Owner/admin can update all fields except owner. Non-owners have read-only access and cannot update a document.',
         inputSchema: UpdateDocumentSchema,
     }, async (args) => {
         const userid = getUserId();
