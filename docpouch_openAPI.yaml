@@ -337,10 +337,8 @@ paths:
       responses:
         200:
           description: "Document successfully deleted"
-        401:
-          description: "Not authorized to delete this document"
         403:
-          description: "Caller's role is below the protected structure's minimum role (error code ROLE_REQUIRED_FOR_STRUCTURE)"
+          description: "Not authorized to delete this document (non-owner/non-admin), or caller's role is below the protected structure's minimum role (error code ROLE_REQUIRED_FOR_STRUCTURE)"
         404:
           description: "Document not found"
 

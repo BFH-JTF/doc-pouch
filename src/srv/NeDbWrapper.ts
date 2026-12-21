@@ -1406,7 +1406,10 @@ export default class NeDbWrapper {
                                 }
                             }).catch(reject);
                         } else {
-                            reject(401);
+                            // Authenticated but not the owner and not an
+                            // admin: an authorization failure (#186), kept
+                            // consistent with updateDocument's 403.
+                            reject(403);
                         }
                     });
                 });
