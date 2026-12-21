@@ -1,3 +1,9 @@
+## [2.0.2](https://github.com/BFH-JTF/doc-pouch/compare/v2.0.1...v2.0.2) (2026-12-21)
+
+### Bug Fixes
+
+* **structures:** return 403 for authorization failures on structure management ([af36ed0](https://github.com/BFH-JTF/doc-pouch/commit/af36ed0dfbdd9d6c098d51d268dff483e5034ac6))
+
 ## [2.0.1](https://github.com/BFH-JTF/doc-pouch/compare/v2.0.0...v2.0.1) (2026-12-21)
 
 ### Bug Fixes
