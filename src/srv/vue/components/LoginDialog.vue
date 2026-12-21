@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, onMounted } from 'vue';
+import { startAuthentication } from '@simplewebauthn/browser';
 import DbPouchClient from "docpouch-client";
 import oidcBanner from '../assets/oidc-banner.jpg';
 import type {I_LoginResponse} from "docpouch-client";
@@ -25,6 +26,69 @@ const forgotEmail = ref('');
 const forgotLoading = ref(false);
 const forgotMessage = ref('');
 const forgotError = ref('');
+
+// Passkey sign-in (JWT path): the server only exposes the ceremony when
+// passkey support is enabled, so the button is hidden on failure paths.
+const passkeyAvailable = ref(false);
+const passkeyBusy = ref(false);
+
+onMounted(() => {
+  passkeyAvailable.value = typeof window !== 'undefined'
+      && typeof window.PublicKeyCredential !== 'undefined'
+      && !!navigator.credentials;
+});
+
+async function handlePasskeyLogin() {
+  if (passkeyBusy.value) return;
+  passkeyBusy.value = true;
+  errorMessage.value = '';
+  try {
+    // Discoverable ceremony first: no username needed when the authenticator
+    // holds a resident credential for this site.
+    const optionsResponse = await fetch('/auth/passkey/authn/options', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({}),
+    });
+    if (optionsResponse.status === 404) {
+      errorMessage.value = 'No passkey is enrolled for your account. Sign in with your password and add one under Menu → Passkeys.';
+      return;
+    }
+    if (!optionsResponse.ok) {
+      errorMessage.value = 'Passkey sign-in is not available right now. Please use your password.';
+      return;
+    }
+    const optionsJSON = await optionsResponse.json();
+    const assertion = await startAuthentication({optionsJSON});
+    const verifyResponse = await fetch('/auth/passkey/authn/verify', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({assertion}),
+    });
+    if (!verifyResponse.ok) {
+      errorMessage.value = 'Passkey sign-in failed. Please use your password or try again.';
+      return;
+    }
+    const verification = await verifyResponse.json();
+    if (!verification?.ok || !verification.loginToken) {
+      errorMessage.value = 'Passkey sign-in failed. Please use your password or try again.';
+      return;
+    }
+    // Redeem the login token for a regular JWT session.
+    let loginInfo = await props.apiClient.login({passkeyLoginToken: verification.loginToken} as any);
+    if (loginInfo && loginInfo.token !== null) {
+      emit('login-success', loginInfo);
+      emit('update:show', false);
+    } else {
+      errorMessage.value = 'Passkey sign-in failed. Please use your password or try again.';
+    }
+  } catch (error) {
+    console.error('Passkey login error:', error);
+    errorMessage.value = 'Passkey sign-in was cancelled or failed. Please use your password or try again.';
+  } finally {
+    passkeyBusy.value = false;
+  }
+}
 
 async function handleLogin() {
   if (!username.value || !password.value) {
@@ -138,6 +202,18 @@ function backToLogin() {
               @click="handleLogin"
           >
             Login
+          </v-btn>
+        </v-card-actions>
+        <v-card-actions v-if="passkeyAvailable" class="justify-center pa-0 pb-2">
+          <v-btn
+              :loading="passkeyBusy"
+              color="secondary"
+              prepend-icon="mdi-fingerprint"
+              size="small"
+              variant="tonal"
+              @click="handlePasskeyLogin"
+          >
+            Sign in with a passkey
           </v-btn>
         </v-card-actions>
         <v-card-actions class="justify-center pa-0 pb-4">
