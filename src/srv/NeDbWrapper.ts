@@ -1036,7 +1036,10 @@ export default class NeDbWrapper {
         return new Promise((resolve, reject) => {
             this.userHasRole(requestingUserID, "admin").then((isAdmin) => {
                 if (!isAdmin)
-                    reject(401);
+                    // Authenticated but not a structure admin: authorization
+                    // failure (#186 follow-up), consistent with document
+                    // endpoints.
+                    reject(403);
                 else {
                     this.structures.query({_id: structureID}).then((structureDoc) => {
                         if (structureDoc.length > 0) {
@@ -1117,7 +1120,10 @@ export default class NeDbWrapper {
         return new Promise((resolve, reject) => {
             this.userHasRole(requestingUserID, "admin").then((isAdmin) => {
                 if (!isAdmin) {
-                    reject(401);
+                    // Authenticated but not a structure admin: authorization
+                    // failure (#186 follow-up), consistent with document
+                    // endpoints.
+                    reject(403);
                     return;
                 }
 

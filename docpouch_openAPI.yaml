@@ -363,7 +363,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DataStructure"
-        401:
+        403:
           description: "User is unauthorized to create new data structures"
 
   /structures/list:
@@ -411,7 +411,7 @@ paths:
       responses:
         200:
           description: "Structure has been successfully updated"
-        401:
+        403:
           description: "Not authorized to update this structure"
         404:
           description: "Structure not found"
@@ -433,7 +433,7 @@ paths:
       responses:
         200:
           description: "Structure successfully deleted"
-        401:
+        403:
           description: "Not authorized to delete this structure"
         404:
           description: "Structure not found"
@@ -485,7 +485,7 @@ paths:
                 $ref: "#/components/schemas/AnonymousStructureEntry"
         400:
           description: "Invalid request data"
-        401:
+        403:
           description: "Not authorized (admin only)"
 
   /structures/anonymous/remove:
@@ -516,7 +516,7 @@ paths:
                     description: "Number of entries removed"
         400:
           description: "Invalid request data"
-        401:
+        403:
           description: "Not authorized (admin only)"
 
   /structures/protected/list:
@@ -564,7 +564,7 @@ paths:
                 $ref: "#/components/schemas/ProtectedStructureEntry"
         400:
           description: "Invalid request data"
-        401:
+        403:
           description: "Not authorized (super-admin only)"
 
   /structures/protected/remove:
@@ -595,7 +595,7 @@ paths:
                     description: "Number of rules removed"
         400:
           description: "Invalid request data"
-        401:
+        403:
           description: "Not authorized (super-admin only)"
 
   /version/check:

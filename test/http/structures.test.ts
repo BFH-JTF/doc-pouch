@@ -135,7 +135,8 @@ describe('Data Structure API Tests', () => {
                 .post('/structures/create')
                 .send(newStructure);
 
-            expect(response.status).toBe(401);
+            // #186 follow-up: authenticated non-admin → 403 (authorization).
+            expect(response.status).toBe(403);
         });
 
         test('should reject a duplicate structure name with 409', async () => {
@@ -397,7 +398,8 @@ describe('Data Structure API Tests', () => {
                 .patch(`/structures/update/${testStructureId}`)
                 .send(updateData);
 
-            expect(response.status).toBe(401);
+            // #186 follow-up: authenticated non-admin → 403 (authorization).
+            expect(response.status).toBe(403);
         });
 
         test('should reject moving a structure onto an occupied type/subType pair', async () => {
@@ -552,7 +554,8 @@ describe('Data Structure API Tests', () => {
             const response = await authenticatedRequest(server, userToken)
                 .delete(`/structures/remove/${testStructureId}`);
 
-            expect(response.status).toBe(401);
+            // #186 follow-up: authenticated non-admin → 403 (authorization).
+            expect(response.status).toBe(403);
 
             // Verify the structure was not removed
             const listResponse = await authenticatedRequest(server, adminToken).get('/structures/list');

@@ -111,7 +111,8 @@ describe('Anonymous Structure Allowlist API Tests', () => {
                 .set('Authorization', `Bearer ${userToken}`)
                 .send({type: 1, subType: 1});
 
-            expect(response.status).toBe(401);
+            // #186 follow-up: authenticated non-admin → 403 (authorization).
+            expect(response.status).toBe(403);
         });
 
         test('should return existing entry if already in allowlist', async () => {
@@ -165,7 +166,8 @@ describe('Anonymous Structure Allowlist API Tests', () => {
                 .set('Authorization', `Bearer ${userToken}`)
                 .send({type: 1, subType: 1});
 
-            expect(response.status).toBe(401);
+            // #186 follow-up: authenticated non-admin → 403 (authorization).
+            expect(response.status).toBe(403);
         });
 
         test('should return 0 removed for non-existent entry', async () => {

@@ -2541,7 +2541,8 @@ export default class NetworkManager {
                     })
                     .catch((error) => {
                         if (error instanceof Error && error.message === "Only admins can create structures") {
-                            res.status(401).json({error: error.message});
+                            // #186 follow-up: authorization failure → 403.
+                            res.status(403).json({error: error.message});
                         } else if (error instanceof Error && error.message.includes("already exists")) {
                             res.status(409).json({error: error.message});
                         } else {
@@ -2570,8 +2571,10 @@ export default class NetworkManager {
                     .catch((error) => {
                         // #117: map known status rejections to static
                         // messages; never echo raw error details.
-                        if (error === 401) {
-                            res.status(401).json({error: "Not authorized to update this structure"});
+                        // #186 follow-up: the data layer rejects non-admin
+                        // updates with 403 (authorization failure).
+                        if (error === 403) {
+                            res.status(403).json({error: "Not authorized to update this structure"});
                         } else if (error === 404) {
                             res.status(404).json({error: "Structure not found"});
                         } else if (error === 400) {
@@ -2604,8 +2607,10 @@ export default class NetworkManager {
                     .catch((error) => {
                         // #117: map known status rejections to static
                         // messages; never echo raw error details.
-                        if (error === 401) {
-                            res.status(401).json({error: "Not authorized to remove this structure"});
+                        // #186 follow-up: the data layer rejects non-admin
+                        // removals with 403 (authorization failure).
+                        if (error === 403) {
+                            res.status(403).json({error: "Not authorized to remove this structure"});
                         } else if (error === 404) {
                             res.status(404).json({error: "Structure not found"});
                         } else {
@@ -2631,7 +2636,8 @@ export default class NetworkManager {
                     res.status(200).json(entry);
                 }).catch((error) => {
                     if (error instanceof Error && error.message === "Only super-admins can manage protected structures") {
-                        res.status(401).json({error: error.message});
+                        // #186 follow-up: authorization failure → 403.
+                        res.status(403).json({error: error.message});
                     } else {
                         res.status(500).json({error: 'Internal server error'});
                     }
@@ -2647,7 +2653,8 @@ export default class NetworkManager {
                     res.status(200).json({removed: numRemoved});
                 }).catch((error) => {
                     if (error instanceof Error && error.message === "Only super-admins can manage protected structures") {
-                        res.status(401).json({error: error.message});
+                        // #186 follow-up: authorization failure → 403.
+                        res.status(403).json({error: error.message});
                     } else {
                         res.status(500).json({error: 'Internal server error'});
                     }
@@ -2672,7 +2679,8 @@ export default class NetworkManager {
                     res.status(200).json(entry);
                 }).catch((error) => {
                     if (error instanceof Error && error.message === "Only admins can manage anonymous structure allowlist") {
-                        res.status(401).json({error: error.message});
+                        // #186 follow-up: authorization failure → 403.
+                        res.status(403).json({error: error.message});
                     } else {
                         res.status(500).json({error: 'Internal server error'});
                     }
@@ -2688,7 +2696,8 @@ export default class NetworkManager {
                     res.status(200).json({removed: numRemoved});
                 }).catch((error) => {
                     if (error instanceof Error && error.message === "Only admins can manage anonymous structure allowlist") {
-                        res.status(401).json({error: error.message});
+                        // #186 follow-up: authorization failure → 403.
+                        res.status(403).json({error: error.message});
                     } else {
                         res.status(500).json({error: 'Internal server error'});
                     }
