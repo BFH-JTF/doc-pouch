@@ -1,3 +1,9 @@
+## [2.0.3](https://github.com/BFH-JTF/doc-pouch/compare/v2.0.2...v2.0.3) (2026-12-21)
+
+### Bug Fixes
+
+* **api:** return 403 for authorization failures on user, API-key and OIDC admin routes ([a6b436d](https://github.com/BFH-JTF/doc-pouch/commit/a6b436d0f2bc5b422c2c4e3ba2991d5a04faa846)), closes [186/#187](https://github.com/BFH-JTF/doc-pouch/issues/187)
+
 ## [2.0.2](https://github.com/BFH-JTF/doc-pouch/compare/v2.0.1...v2.0.2) (2026-12-21)
 
 ### Bug Fixes
