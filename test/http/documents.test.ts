@@ -679,7 +679,9 @@ describe('Document Management API Tests', () => {
             const response = await authenticatedRequest(server, userToken)
                 .delete(`/docs/remove/${sharedDocId}`);
 
-            expect(response.status).toBe(401);
+            // #186: an authenticated non-owner gets 403 (authorization),
+            // not 401 (authentication).
+            expect(response.status).toBe(403);
 
             // Verify the document was not removed
             const listResponse = await authenticatedRequest(server, userToken)

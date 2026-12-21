@@ -2508,8 +2508,11 @@ export default class NetworkManager {
                 // rejections to static messages.
                 if (error === 404) {
                     res.status(404).json({error: "Document not found"});
-                } else if (error === 403 || error === 401) {
-                    res.status(error).json({error: "Not authorized to remove this document"});
+                } else if (error === 403) {
+                    // #186: the data layer rejects non-owner/non-admin
+                    // removals with 403 (authorization failure), matching
+                    // updateDocument.
+                    res.status(403).json({error: "Not authorized to remove this document"});
                 } else {
                     this.logger.error(`Error removing document: ${error}`);
                     res.status(500).json({error: "Failed to remove document"});

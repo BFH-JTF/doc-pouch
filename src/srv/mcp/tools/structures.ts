@@ -13,7 +13,7 @@ import {
     RemoveAnonymousStructureSchema,
 } from '../schemas.js';
 import {mcpAuthContext} from '../context.js';
-import {getErrorMessage} from '../utils.js';
+import {getErrorMessage, mapStatusRejection} from '../utils.js';
 
 function getUserId(): string | null {
     const store = mcpAuthContext.getStore();
@@ -130,11 +130,16 @@ export function registerStructureTools(
 
             const updatedData = {...existing, ...validated};
             const result = await dataManager.updateStructure(args.id, updatedData as any, userid);
-            if (result === 401) {
-                return {content: [{type: 'text', text: 'Error: admin access required'}], isError: true};
-            }
             return {content: [{type: 'text', text: JSON.stringify({updated: result})}]};
         } catch (error: unknown) {
+            const statusMessage = mapStatusRejection(error, {
+                400: 'Error: could not update structure',
+                401: 'Error: admin access required',
+                404: 'Error: Structure not found',
+            });
+            if (statusMessage) {
+                return {content: [{type: 'text', text: statusMessage}], isError: true};
+            }
             logger.error(`MCP update_structure error: ${getErrorMessage(error)}`);
             return {content: [{type: 'text', text: `Error: ${getErrorMessage(error)}`}], isError: true};
         }
@@ -154,11 +159,15 @@ export function registerStructureTools(
                 return {content: [{type: 'text', text: 'Error: admin access required'}], isError: true};
             }
             const result = await dataManager.removeStructure(args.id, userid);
-            if (result === 404) {
-                return {content: [{type: 'text', text: 'Error: Structure not found'}], isError: true};
-            }
             return {content: [{type: 'text', text: JSON.stringify({deleted: result})}]};
         } catch (error: unknown) {
+            const statusMessage = mapStatusRejection(error, {
+                401: 'Error: admin access required',
+                404: 'Error: Structure not found',
+            });
+            if (statusMessage) {
+                return {content: [{type: 'text', text: statusMessage}], isError: true};
+            }
             logger.error(`MCP delete_structure error: ${getErrorMessage(error)}`);
             return {content: [{type: 'text', text: `Error: ${getErrorMessage(error)}`}], isError: true};
         }

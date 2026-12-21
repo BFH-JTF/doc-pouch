@@ -10,7 +10,7 @@ import {
     DeleteDocumentSchema,
 } from '../schemas.js';
 import {mcpAuthContext} from '../context.js';
-import {getErrorMessage} from '../utils.js';
+import {getErrorMessage, mapStatusRejection} from '../utils.js';
 import type {I_DocumentQuery} from 'docpouch-client';
 
 function getUserId(): string | null {
@@ -154,20 +154,16 @@ export function registerDocumentTools(
                 return {content: [{type: 'text', text: 'Error: validation failed'}], isError: true};
             }
             const result = await dataManager.updateDocument(args.id, validated as any, userid);
-            if (result === 404) {
-                return {content: [{type: 'text', text: 'Document not found'}], isError: true};
-            }
-            if (result === 400) {
-                return {
-                    content: [{type: 'text', text: 'Bad request: cannot update or no fields to update'}],
-                    isError: true
-                };
-            }
-            if (result === 401) {
-                return {content: [{type: 'text', text: 'Unauthorized: not document owner'}], isError: true};
-            }
             return {content: [{type: 'text', text: JSON.stringify({updated: result})}]};
         } catch (error: unknown) {
+            const statusMessage = mapStatusRejection(error, {
+                400: 'Bad request: cannot update document',
+                403: 'Not authorized to update this document',
+                404: 'Document not found',
+            });
+            if (statusMessage) {
+                return {content: [{type: 'text', text: statusMessage}], isError: true};
+            }
             logger.error(`MCP update_document error: ${getErrorMessage(error)}`);
             return {content: [{type: 'text', text: `Error: ${getErrorMessage(error)}`}], isError: true};
         }
@@ -183,14 +179,15 @@ export function registerDocumentTools(
         }
         try {
             const result = await dataManager.removeDocument(args.id, userid);
-            if (result === 404) {
-                return {content: [{type: 'text', text: 'Document not found'}], isError: true};
-            }
-            if (result === 401) {
-                return {content: [{type: 'text', text: 'Unauthorized: not document owner or admin'}], isError: true};
-            }
             return {content: [{type: 'text', text: JSON.stringify({deleted: result})}]};
         } catch (error: unknown) {
+            const statusMessage = mapStatusRejection(error, {
+                403: 'Not authorized to delete this document',
+                404: 'Document not found',
+            });
+            if (statusMessage) {
+                return {content: [{type: 'text', text: statusMessage}], isError: true};
+            }
             logger.error(`MCP delete_document error: ${getErrorMessage(error)}`);
             return {content: [{type: 'text', text: `Error: ${getErrorMessage(error)}`}], isError: true};
         }
