@@ -54,21 +54,23 @@ describe('Admin OIDC client management', () => {
         const anon = await request(server).get('/api/oidc-clients');
         expect(anon.status).toBe(401);
 
+        // #186 follow-up: authenticated non-admins get 403 (authorization),
+        // unauthenticated callers keep getting 401 (authentication).
         const nonAdminList = await userAuth.get('/api/oidc-clients');
-        expect(nonAdminList.status).toBe(401);
+        expect(nonAdminList.status).toBe(403);
         const nonAdminCreate = await userAuth.post('/api/oidc-clients', {
             clientName: 'Nope',
             redirectUris: ['http://localhost:3032/nope'],
         });
-        expect(nonAdminCreate.status).toBe(401);
+        expect(nonAdminCreate.status).toBe(403);
         const nonAdminDelete = await userAuth.delete('/api/oidc-clients/whatever');
-        expect(nonAdminDelete.status).toBe(401);
+        expect(nonAdminDelete.status).toBe(403);
         const nonAdminTokens = await userAuth.get('/api/oidc-registration-tokens');
-        expect(nonAdminTokens.status).toBe(401);
+        expect(nonAdminTokens.status).toBe(403);
         const nonAdminMint = await userAuth.post('/api/oidc-registration-tokens', {label: 'Nope'});
-        expect(nonAdminMint.status).toBe(401);
+        expect(nonAdminMint.status).toBe(403);
         const nonAdminRevoke = await userAuth.delete('/api/oidc-registration-tokens/whatever');
-        expect(nonAdminRevoke.status).toBe(401);
+        expect(nonAdminRevoke.status).toBe(403);
     });
 
     test('an admin can register a client manually and list it', async () => {

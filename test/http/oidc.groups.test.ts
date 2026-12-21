@@ -349,7 +349,8 @@ describe('OIDC groups scope (RP-facing group memberships)', () => {
                 .set('Authorization', `Bearer ${userToken}`)
                 .send({oidcGroups: ['self-promoted']});
 
-            expect(response.status).toBe(401);
+            // #186 follow-up: authenticated privilege-change denial → 403.
+            expect(response.status).toBe(403);
 
             const who = await request(server)
                 .get('/users/whoami')
@@ -363,7 +364,8 @@ describe('OIDC groups scope (RP-facing group memberships)', () => {
                 .set('Authorization', `Bearer ${userToken}`)
                 .send({oidcGroups: ['nope']});
 
-            expect(response.status).toBe(401);
+            // #186 follow-up: authenticated privilege-change denial → 403.
+            expect(response.status).toBe(403);
         });
     });
 });

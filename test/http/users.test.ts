@@ -170,7 +170,8 @@ describe('User Management API Tests', () => {
                 .patch(`/users/update/${adminUser._id}`)
                 .send(updateData);
 
-            expect(response.status).toBe(401);
+            // #186 follow-up: authenticated but not authorized → 403.
+            expect(response.status).toBe(403);
         });
 
         test('should return 404 for non-existent user', async () => {
@@ -224,7 +225,8 @@ describe('User Management API Tests', () => {
                 .post('/users/create')
                 .send(newUser);
 
-            expect(response.status).toBe(401);
+            // #186 follow-up: authenticated but not authorized → 403.
+            expect(response.status).toBe(403);
         });
 
         test('should validate required fields', async () => {
@@ -258,7 +260,8 @@ describe('User Management API Tests', () => {
             const response = await authenticatedRequest(server, userToken)
                 .delete(`/users/remove/${adminUser._id}`);
 
-            expect(response.status).toBe(401);
+            // #186 follow-up: authenticated but not authorized → 403.
+            expect(response.status).toBe(403);
         });
 
         test('should return 404 for non-existent user', async () => {
@@ -425,7 +428,8 @@ describe('User Management API Tests', () => {
                 .post(`/users/admin-reset-password/${adminUser._id}`)
                 .send();
 
-            expect(response.status).toBe(401);
+            // #186 follow-up: authenticated but not authorized → 403.
+            expect(response.status).toBe(403);
         });
 
         test('should return 404 for non-existent user', async () => {
