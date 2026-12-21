@@ -134,7 +134,7 @@ export function registerStructureTools(
         } catch (error: unknown) {
             const statusMessage = mapStatusRejection(error, {
                 400: 'Error: could not update structure',
-                401: 'Error: admin access required',
+                403: 'Error: admin access required',
                 404: 'Error: Structure not found',
             });
             if (statusMessage) {
@@ -162,7 +162,7 @@ export function registerStructureTools(
             return {content: [{type: 'text', text: JSON.stringify({deleted: result})}]};
         } catch (error: unknown) {
             const statusMessage = mapStatusRejection(error, {
-                401: 'Error: admin access required',
+                403: 'Error: admin access required',
                 404: 'Error: Structure not found',
             });
             if (statusMessage) {

@@ -71,7 +71,8 @@ describe('Roles and protected structures', () => {
 
     test('only super-admins manage protection rules', async () => {
         const res = await request(server).post('/structures/protected/set').set('Authorization', `Bearer ${adminToken}`).send({...FREE, minRole: 'manager'});
-        expect(res.status).toBe(401);
+        // #186 follow-up: authenticated non-super-admin → 403 (authorization).
+        expect(res.status).toBe(403);
         const list = await request(server).get('/structures/protected/list').set('Authorization', `Bearer ${memberToken}`);
         expect(list.status).toBe(200);
         expect(list.body).toEqual(expect.arrayContaining([{...PROTECTED, minRole: 'manager'}, {...ADMIN_ONLY, minRole: 'admin'}]));
@@ -124,7 +125,7 @@ describe('Roles and protected structures', () => {
 
     test('structures can be created by admins, not by managers', async () => {
         const s = {name: 'New', description: '', type: 60, subType: 0, fields: []};
-        expect((await request(server).post('/structures/create').set('Authorization', `Bearer ${managerToken}`).send(s)).status).toBe(401);
+        expect((await request(server).post('/structures/create').set('Authorization', `Bearer ${managerToken}`).send(s)).status).toBe(403);
         expect((await request(server).post('/structures/create').set('Authorization', `Bearer ${adminToken}`).send(s)).status).toBe(200);
     });
 
