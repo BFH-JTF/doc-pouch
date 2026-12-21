@@ -130,9 +130,10 @@ describe('Roles and protected structures', () => {
 
     test('users cannot give themselves a role or super-admin rights', async () => {
         const r1 = await request(server).patch(`/users/update/${member._id}`).set('Authorization', `Bearer ${memberToken}`).send({role: 'admin'});
-        expect(r1.status).toBe(401);
+        // #186 follow-up: authenticated privilege-change denial → 403.
+        expect(r1.status).toBe(403);
         const r2 = await request(server).patch(`/users/update/${member._id}`).set('Authorization', `Bearer ${memberToken}`).send({isAdmin: true});
-        expect(r2.status).toBe(401);
+        expect(r2.status).toBe(403);
         const who = await request(server).get('/users/whoami').set('Authorization', `Bearer ${memberToken}`);
         expect(who.body.role).toBe('member');
         expect(who.body.isAdmin).toBe(false);

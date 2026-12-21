@@ -390,7 +390,7 @@ async function loadClients() {
     const response = await fetch('/api/oidc-clients', {
       headers: {'Authorization': `Bearer ${props.apiClient.getToken()}`}
     });
-    if (response.status === 401) {
+    if (response.status === 401 || response.status === 403) {
       errorMessage.value = 'Only administrators can manage OIDC applications';
       return;
     }

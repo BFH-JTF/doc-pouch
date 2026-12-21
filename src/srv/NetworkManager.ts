@@ -1600,7 +1600,7 @@ export default class NetworkManager {
                                 }
                             });
                     } else
-                        res.status(401).json({error: "Not authorized to create users"});
+                        res.status(403).json({error: "Not authorized to create users"});
                 })
             } else
                 res.status(400).json({error: "Invalid user data"});
@@ -1702,7 +1702,7 @@ export default class NetworkManager {
                         if (changesPrivileges) {
                             this.logger.warn(`Denied privilege change attempt: actor=${req.userid} target=${userID} requested=${JSON.stringify({isAdmin: requestedIsAdmin, role: requestedRole})}`);
                         }
-                        return res.status(401).json({error: "Not authorized to update this user"});
+                        return res.status(403).json({error: "Not authorized to update this user"});
                     }
 
                     const updateData: I_UserUpdate = {};
@@ -1778,7 +1778,7 @@ export default class NetworkManager {
         this.expressApp.delete("/users/remove/:userID", this.authenticate, writeRateLimiter, (req, res) => {
             this.dataManager.isAdmin(req.userid).then((isAdmin: boolean) => {
                 if (!isAdmin)
-                    return res.status(401).json({error: "Not authorized to remove this user"});
+                    return res.status(403).json({error: "Not authorized to remove this user"});
                 else if (req.params.userID !== undefined) {
                     this.dataManager.removeUser(req.params.userID as string).then(() => {
                         this.socketServer.sendEventToAdmins(req.socketID, "removedUser", {removedID: req.params.userID as string})
@@ -1799,7 +1799,7 @@ export default class NetworkManager {
 
             const isAdmin = await this.dataManager.isAdmin(req.userid);
             if (!isAdmin) {
-                return res.status(401).json({error: "Only administrators can reset passwords"});
+                return res.status(403).json({error: "Only administrators can reset passwords"});
             }
 
             try {
@@ -1940,7 +1940,7 @@ export default class NetworkManager {
             try {
                 const isAdmin = await this.dataManager.isAdmin(req.userid);
                 if (!isAdmin) {
-                    res.status(401).json({error: "Not authorized"});
+                    res.status(403).json({error: "Not authorized"});
                     return;
                 }
                 const userId = req.query.userId as string | undefined;
@@ -1968,7 +1968,7 @@ export default class NetworkManager {
             try {
                 const isAdmin = await this.dataManager.isAdmin(req.userid);
                 if (!isAdmin) {
-                    res.status(401).json({error: "Not authorized"});
+                    res.status(403).json({error: "Not authorized"});
                     return;
                 }
                 const key = await this.dataManager.apiKeys.getApiKey(req.params.keyId);
@@ -2013,7 +2013,7 @@ export default class NetworkManager {
             try {
                 const isAdmin = await this.dataManager.isAdmin(req.userid);
                 if (!isAdmin) {
-                    res.status(401).json({error: "Not authorized"});
+                    res.status(403).json({error: "Not authorized"});
                     return;
                 }
                 const records = await new OidcAdapter('Client').listAll();
@@ -2030,7 +2030,7 @@ export default class NetworkManager {
             try {
                 const isAdmin = await this.dataManager.isAdmin(req.userid);
                 if (!isAdmin) {
-                    res.status(401).json({error: "Not authorized"});
+                    res.status(403).json({error: "Not authorized"});
                     return;
                 }
                 const input = this.validator.getValidatedObject("oidcClientCreation", req.body ?? {});
@@ -2122,7 +2122,7 @@ export default class NetworkManager {
             try {
                 const isAdmin = await this.dataManager.isAdmin(req.userid);
                 if (!isAdmin) {
-                    res.status(401).json({error: "Not authorized"});
+                    res.status(403).json({error: "Not authorized"});
                     return;
                 }
                 const record = await new OidcAdapter('Client').find(req.params.clientId as string);
@@ -2143,7 +2143,7 @@ export default class NetworkManager {
             try {
                 const isAdmin = await this.dataManager.isAdmin(req.userid);
                 if (!isAdmin) {
-                    res.status(401).json({error: "Not authorized"});
+                    res.status(403).json({error: "Not authorized"});
                     return;
                 }
                 const input = this.validator.getValidatedObject("oidcClientUpdate", req.body ?? {});
@@ -2206,7 +2206,7 @@ export default class NetworkManager {
             try {
                 const isAdmin = await this.dataManager.isAdmin(req.userid);
                 if (!isAdmin) {
-                    res.status(401).json({error: "Not authorized"});
+                    res.status(403).json({error: "Not authorized"});
                     return;
                 }
                 const clientAdapter = new OidcAdapter('Client');
@@ -2242,7 +2242,7 @@ export default class NetworkManager {
             try {
                 const isAdmin = await this.dataManager.isAdmin(req.userid);
                 if (!isAdmin) {
-                    res.status(401).json({error: "Not authorized"});
+                    res.status(403).json({error: "Not authorized"});
                     return;
                 }
                 const records = await new OidcAdapter('InitialAccessToken').listAll();
@@ -2259,7 +2259,7 @@ export default class NetworkManager {
             try {
                 const isAdmin = await this.dataManager.isAdmin(req.userid);
                 if (!isAdmin) {
-                    res.status(401).json({error: "Not authorized"});
+                    res.status(403).json({error: "Not authorized"});
                     return;
                 }
                 const input = this.validator.getValidatedObject("oidcRegistrationTokenCreation", req.body ?? {});
@@ -2303,7 +2303,7 @@ export default class NetworkManager {
             try {
                 const isAdmin = await this.dataManager.isAdmin(req.userid);
                 if (!isAdmin) {
-                    res.status(401).json({error: "Not authorized"});
+                    res.status(403).json({error: "Not authorized"});
                     return;
                 }
                 const tokenValue = req.params.token as string;
