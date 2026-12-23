@@ -451,6 +451,17 @@ cookie (same secret as the OIDC session cookies) and expire after
 `OIDC_PASSKEY_CHALLENGE_TTL` seconds. A replayed assertion or a stale
 signature counter is refused.
 
+### Rate limiting
+
+The ceremony endpoints use dedicated budgets that are independent of the
+tight 5/15-minute password-login budget: challenge preparation
+(`POST /auth/passkey/authn/options`) allows 20 requests per 15 minutes per
+IP, and verification (`POST /auth/passkey/authn/verify`) allows 15 per
+15 minutes per IP (additionally subject to the 30-per-15-minutes IP-wide
+authentication cap). Verification remains the strictly limited step —
+assertions are cryptographically infeasible to brute-force, so the budget
+only bounds server cost, not guessing odds.
+
 ### Management endpoints (authenticated)
 
 ```bash
