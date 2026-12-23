@@ -1,3 +1,10 @@
+## [2.1.1](https://github.com/BFH-JTF/doc-pouch/compare/v2.1.0...v2.1.1) (2026-12-23)
+
+### Bug Fixes
+
+* **passkeys:** bound WebAuthn ceremonies with a timeout and clearer errors ([2f31cb1](https://github.com/BFH-JTF/doc-pouch/commit/2f31cb13657cd93e17ab4f66fe70cf67ff6b2b69))
+* **passkeys:** give the ceremony endpoints their own rate-limit budgets ([a027f37](https://github.com/BFH-JTF/doc-pouch/commit/a027f37cc9291888880932f1880724d2b210659f)), closes [#6](https://github.com/BFH-JTF/doc-pouch/issues/6) [#16](https://github.com/BFH-JTF/doc-pouch/issues/16)
+
 # [2.1.0](https://github.com/BFH-JTF/doc-pouch/compare/v2.0.3...v2.1.0) (2026-12-23)
 
 ### Features
