@@ -19,6 +19,7 @@ import docPouchLogo from '@/srv/assets/docPouch.png';
 import AboutDialog from "./components/AboutDialog.vue";
 import UpdateAvailableDialog from "./components/UpdateAvailableDialog.vue";
 import ApiKeyManagementDialog from "./components/ApiKeyManagementDialog.vue";
+import PasskeyManagementDialog from "./components/PasskeyManagementDialog.vue";
 import OidcClientManagementDialog from "./components/OidcClientManagementDialog.vue";
 import ResetPasswordDialog from "./components/ResetPasswordDialog.vue";
 import type {
@@ -84,6 +85,7 @@ const showOidcLogin = ref(false)
 const showAboutDialog = ref(false)
 const showImportDialog = ref(false)
 const showApiKeyDialog = ref(false)
+const showPasskeyDialog = ref(false)
 const showOidcClientDialog = ref(false)
 const realtimeUpdates = ref(false);
 let loadedDocument = ref<I_DocumentEntry | undefined>(undefined);
@@ -918,6 +920,13 @@ async function migrateDatabase() {
               <v-list-item-title>API Keys</v-list-item-title>
             </v-list-item>
 
+            <v-list-item @click="showPasskeyDialog = true">
+              <v-list-item-icon>
+                <v-icon>mdi-fingerprint</v-icon>
+              </v-list-item-icon>
+              <v-list-item-title>Passkeys</v-list-item-title>
+            </v-list-item>
+
             <v-list-item v-if="isAdmin" @click="showOidcClientDialog = true">
               <v-list-item-icon>
                 <v-icon>mdi-shield-key</v-icon>
@@ -1079,6 +1088,8 @@ async function migrateDatabase() {
       <UpdateAvailableDialog :show="showUpdateDialog" @close="showUpdateDialog = false"/>
       <ApiKeyManagementDialog :api-client="apiClient" :show="showApiKeyDialog"
                               @update:show="showApiKeyDialog = $event"/>
+      <PasskeyManagementDialog :api-client="apiClient" :show="showPasskeyDialog"
+                               @update:show="showPasskeyDialog = $event"/>
       <OidcClientManagementDialog v-if="isAdmin" :api-client="apiClient" :show="showOidcClientDialog"
                                   @update:show="showOidcClientDialog = $event"/>
       <StructurePropagationDialog

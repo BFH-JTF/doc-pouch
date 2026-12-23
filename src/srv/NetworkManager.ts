@@ -37,6 +37,8 @@ import EmailService, {passwordInResponseAllowed} from "./EmailService.js";
 import {generatePassword} from "./passwordGenerator.js";
 import {resolveTrustProxy, stripUntrustedForwardedHeaders} from "./trustProxy.js";
 import {normalizeOidcGroups, stripUserPassword, stripUserPasswords, stripUserPasswordsFromExport} from "./userSanitizer.js";
+import PasskeyManager from "./PasskeyManager.js";
+import {resolvePasskeyConfig} from "./PasskeyConfig.js";
 const DATABASE_COLLECTIONS: DatabaseCollection[] = ["users", "documents", "structures"];
 type DatabaseScope = DatabaseCollection | "all";
 type ExportFormat = "json" | "zip";
@@ -361,6 +363,12 @@ export default class NetworkManager {
     private readonly bootstrapRegistrationToken?: string;
     private mcpManager?: McpManager;
     emailService: EmailService;
+    /**
+     * Passkey (WebAuthn) endpoints + login-token issuance. Undefined when no
+     * WebAuthn RP ID could be derived (see resolvePasskeyConfig) — every
+     * passkey feature then stays disabled.
+     */
+    passkeyManager?: PasskeyManager;
 
     constructor(logger: winston.Logger, dataManager: NeDbWrapper, port: number, corsOptions: I_CorsOption, runtimeOptions: {
         anonymousDocumentsEnabled?: boolean
@@ -902,6 +910,17 @@ export default class NetworkManager {
             algorithm: JWTOptions.settings.algorithm,
             issuer: JWTOptions.settings.issuer
         })
+        // Passkey (WebAuthn) support. Resolution is fail-safe: with no
+        // derivable RP ID the manager stays undefined and every passkey
+        // endpoint is absent (the OIDC login page hides its button).
+        const passkeyResolution = resolvePasskeyConfig();
+        for (const warning of passkeyResolution.warnings) {
+            this.logger.warn(`[passkeys] ${warning}`);
+        }
+        if (passkeyResolution.config) {
+            this.passkeyManager = new PasskeyManager(logger, dataManager, passkeyResolution.config);
+            this.logger.info(`[passkeys] enabled for RP ID "${passkeyResolution.config.rpID}"`);
+        }
         this.initializeExpress();
     }
 
@@ -953,6 +972,75 @@ export default class NetworkManager {
      * grants alternately contain disjoint scope subsets while each new
      * decision silently drops what a previous round had granted.
      */
+    /**
+     * Verifies the passkey loginToken POSTed to the OIDC interaction
+     * endpoint and resolves the account it was issued for. Returns null
+     * after sending a redirect when the token is invalid, expired, or the
+     * account no longer exists.
+     */
+    private async resolvePasskeyInteractionLogin(token: string, uid: string, res: Response): Promise<string | null> {
+        const accountId = this.passkeyManager?.verifyLoginToken(token) ?? null;
+        if (!accountId) {
+            res.redirect(`/interaction/${uid}?error=Passkey+sign-in+expired.+Please+try+again.`);
+            return null;
+        }
+        let user: I_UserEntry | null = null;
+        try {
+            user = (await this.dataManager.getUserByID(accountId)) ?? null;
+        } catch {
+            user = null;
+        }
+        if (!user?._id) {
+            res.redirect(`/interaction/${uid}?error=Invalid+passkey+login`);
+            return null;
+        }
+        this.logger.info(`Passkey login accepted for interaction (account: ${accountId})`);
+        return accountId;
+    }
+
+    /**
+     * Completes an OIDC login prompt for the given account — the shared
+     * tail of the password and the passkey login branches. #107: only
+     * first-party clients get consent granted together with the login; for
+     * every other client the login round finishes on its own and the
+     * provider issues a consent prompt, which the GET handler renders as an
+     * approval screen. #135: starts from the grant the interaction already
+     * carries (a remembered grant from a previous authorization) so
+     * previously granted scopes are never dropped; addOIDCScope merges, so
+     * this also covers the full current request.
+     */
+    private async finishInteractionLogin(interaction: any, req: Request, res: Response, accountId: string): Promise<void> {
+        if (!this.autoConsentClientIds.has(String(interaction.params?.client_id))) {
+            await this.oidcProvider.interactionFinished(req, res, {
+                login: {accountId}
+            }, {mergeWithLastSubmission: true});
+            this.logger.debug('Login interaction finished (consent prompt follows)');
+            return;
+        }
+        const grant = await this.resolveConsentGrant(interaction, accountId);
+        // Use the full scope from the original authorization request
+        const requestedScope = interaction.params?.scope || 'openid profile email offline_access';
+        this.logger.debug('Granting scopes: ' + requestedScope);
+        grant.addOIDCScope(requestedScope);
+        const grantId = await grant.save();
+        this.logger.debug('Grant created with ID: ' + grantId);
+        await this.oidcProvider.interactionFinished(req, res, {
+            login: {accountId},
+            consent: {grantId}
+        }, {mergeWithLastSubmission: false});
+        this.logger.debug('Login and consent interaction finished');
+    }
+
+    /** RP ID of the passkey configuration (empty string when disabled). */
+    private passkeyRpId(): string {
+        return this.passkeyManager ? this.passkeyManager.rpId : '';
+    }
+
+    /** Trusted ceremony origins of the passkey configuration. */
+    private passkeyExpectedOrigins(): string[] {
+        return this.passkeyManager ? this.passkeyManager.expectedOrigins : [];
+    }
+
     private async resolveConsentGrant(interaction: any, accountIdOverride?: string): Promise<any> {
         let grant: any;
         if (interaction.grantId) {
@@ -1272,6 +1360,12 @@ export default class NetworkManager {
         this.expressApp.use(express.json());
         this.expressApp.use(express.urlencoded({extended: true}));
 
+        // Passkey (WebAuthn) endpoints: enrollment + sign-in ceremony, plus
+        // the browser bundle for the OIDC login page. Registered ahead of
+        // the API routes; the challenge-cookie flow needs the JSON body
+        // parser above.
+        this.passkeyManager?.registerRoutes(this.expressApp, this.authenticate);
+
 
         // Configure multer for file uploads
         const upload = multer({
@@ -1358,6 +1452,14 @@ export default class NetworkManager {
                 let html = fs.readFileSync(htmlPath, 'utf8');
                 html = html.replace(/__NONCE__/g, res.locals.nonce);
                 html = html.replace(/__UID__/g, escapeHtml(req.params.uid));
+                // Passkey support: the page gets its RP configuration from
+                // the server (it must never trust its own origin). The
+                // enablement flag lets the page hide the passkey button
+                // entirely when the feature is disabled or when no RP ID
+                // could be derived at startup.
+                html = html.replace(/__PASSKEY_ENABLED__/g, () => (this.passkeyManager ? 'true' : 'false'));
+                html = html.replace(/__PASSKEY_RP_ID__/g, () => escapeHtml(this.passkeyManager ? this.passkeyManager.rpId : ''));
+                html = html.replace(/__PASSKEY_ORIGINS__/g, () => JSON.stringify(this.passkeyManager ? this.passkeyManager.expectedOrigins : []).replace(/</g, '\\u003c'));
                 res.type('html').send(html);
             } catch (err) {
                 res.status(400).send('Invalid or expired login session. Please try again.');
@@ -1402,43 +1504,32 @@ export default class NetworkManager {
                 this.logger.debug('Prompt details: ' + JSON.stringify(prompt?.details));
 
                 if (prompt?.name === 'login') {
-                    const {name, password} = req.body;
-                    const user = await this.dataManager.validateUser(name, password);
-                    if (typeof user === 'number') {
-                        res.redirect(`/interaction/${uid}?error=Invalid+username+or+password`);
-                        return;
+                    // Passkey sign-in: the login page redeemed a WebAuthn
+                    // assertion at /auth/passkey/authn/verify and POSTs the
+                    // short-lived signed loginToken it received. The token —
+                    // not the assertion — is the only accepted proof here,
+                    // so this handler never touches WebAuthn details.
+                    const passkeyLogin = typeof req.body?.__passkey_login === 'string' && req.body.__passkey_login.length > 0
+                        ? req.body.__passkey_login
+                        : undefined;
+                    let accountId: string | null;
+                    if (passkeyLogin !== undefined) {
+                        accountId = await this.resolvePasskeyInteractionLogin(passkeyLogin, uid, res);
+                        if (accountId === null) {
+                            // Response already sent (redirect with error).
+                            return;
+                        }
+                    } else {
+                        const {name, password} = req.body;
+                        const user = await this.dataManager.validateUser(name, password);
+                        if (typeof user === 'number') {
+                            res.redirect(`/interaction/${uid}?error=Invalid+username+or+password`);
+                            return;
+                        }
+                        this.logger.debug('Login successful for user: ' + user._id);
+                        accountId = user._id;
                     }
-                    this.logger.debug('Login successful for user: ' + user._id);
-                    // #107: only first-party clients get consent granted
-                    // together with the login. For every other client the
-                    // login round finishes on its own; the provider then
-                    // issues a consent prompt, which the GET handler renders
-                    // as an approval screen.
-                    if (!this.autoConsentClientIds.has(String(interaction.params?.client_id))) {
-                        await this.oidcProvider.interactionFinished(req, res, {
-                            login: {accountId: user._id}
-                        }, {mergeWithLastSubmission: true});
-                        this.logger.debug('Login interaction finished (consent prompt follows)');
-                        return;
-                    }
-                    // Complete login and immediately grant consent for all
-                    // requested scopes. #135: start from the grant the
-                    // interaction already carries (a remembered grant from a
-                    // previous authorization) so previously granted scopes
-                    // are never dropped; addOIDCScope merges, so this also
-                    // covers the full current request.
-                    const grant = await this.resolveConsentGrant(interaction, user._id);
-                    // Use the full scope from the original authorization request
-                    const requestedScope = interaction.params?.scope || 'openid profile email offline_access';
-                    this.logger.debug('Granting scopes: ' + requestedScope);
-                    grant.addOIDCScope(requestedScope);
-                    const grantId = await grant.save();
-                    this.logger.debug('Grant created with ID: ' + grantId);
-                    await this.oidcProvider.interactionFinished(req, res, {
-                        login: {accountId: user._id},
-                        consent: {grantId}
-                    }, {mergeWithLastSubmission: false});
-                    this.logger.debug('Login and consent interaction finished');
+                    await this.finishInteractionLogin(interaction, req, res, accountId);
                     return;
                 } else if (prompt?.name === 'consent') {
                     // #107: first-party clients keep the silent auto-accept
@@ -1610,8 +1701,41 @@ export default class NetworkManager {
             res.status(405).json({error: "Method Not Allowed. Use POST for login."});
         })
 
-        this.expressApp.post("/users/login", authIpRateLimiter, authRateLimiter, (req: Request, res: Response) => {
+        this.expressApp.post("/users/login", authIpRateLimiter, authRateLimiter, async (req: Request, res: Response) => {
             this.logger.info("Login request received");
+
+            // Passkey branch: redeem the short-lived loginToken issued by
+            // /auth/passkey/authn/verify for a regular JWT session. The
+            // response shape is identical to the password login, so clients
+            // cannot tell how the session was created. Runs before the
+            // userLogin schema validation because the passkey body carries
+            // no name/password pair.
+            if (req.body && typeof req.body.passkeyLoginToken === 'string' && req.body.passkeyLoginToken.length > 0) {
+                const accountId = this.passkeyManager?.verifyLoginToken(req.body.passkeyLoginToken) ?? null;
+                if (!accountId) {
+                    res.status(401).json({error: "Invalid or expired passkey login token"});
+                    return;
+                }
+                try {
+                    const user = await this.dataManager.getUserByID(accountId);
+                    if (!user?._id) {
+                        res.status(401).json({error: "Invalid or expired passkey login token"});
+                        return;
+                    }
+                    this.logger.info(`Passkey login for JWT session (account: ${user._id})`);
+                    const token = jwt.sign({id: user._id}, JWTOptions.secret, JWTOptions.settings as jwt.SignOptions);
+                    res.json({
+                        token: token,
+                        isAdmin: user.isAdmin || false,
+                        userName: user.name,
+                        _id: user._id
+                    });
+                } catch (error) {
+                    this.logger.error("Passkey login failed:", error);
+                    res.status(500).json({error: "Internal server error"});
+                }
+                return;
+            }
 
             try {
                 const validatedObject = this.validator.getValidatedObject("userLogin", req.body);
@@ -1655,6 +1779,14 @@ export default class NetworkManager {
             try {
                 const user = await this.dataManager.getUserByID(req.userid);
                 if (user) {
+                    // Passkey enrollment count is additive metadata: clients
+                    // that do not know the field are unaffected.
+                    let passkeyCount: number | undefined;
+                    try {
+                        passkeyCount = await this.dataManager.countPasskeysForUser(user._id);
+                    } catch {
+                        passkeyCount = undefined;
+                    }
                     res.json({
                         _id: user._id,
                         name: user.name,
@@ -1672,6 +1804,7 @@ export default class NetworkManager {
                         // servers can reject tokens issued to another client.
                         // Additive field; existing consumers are unaffected.
                         auth: req.authMeta,
+                        passkeyCount,
                     });
                 } else {
                     res.status(404).json({error: 'User not found'});
@@ -2807,6 +2940,9 @@ export default class NetworkManager {
                     if (exportData.protectedStructures !== undefined) {
                         archive.append(JSON.stringify(exportData.protectedStructures, null, 2), {name: 'docpouch-protected-structures.json'});
                     }
+                    if (exportData.passkeys !== undefined) {
+                        archive.append(JSON.stringify(exportData.passkeys, null, 2), {name: 'docpouch-passkeys.json'});
+                    }
                     await archive.finalize();
                     return;
                 } catch (error) {
@@ -2871,6 +3007,9 @@ export default class NetworkManager {
                             }
                             if (parsed.protectedStructures && Array.isArray(parsed.protectedStructures)) {
                                 await this.dataManager.importProtectedStructures(parsed.protectedStructures, mode);
+                            }
+                            if (parsed.passkeys && Array.isArray(parsed.passkeys)) {
+                                await this.dataManager.importPasskeys(parsed.passkeys, mode);
                             }
 
                             safeDeleteFile(uploadedFile.path);
@@ -2955,6 +3094,16 @@ export default class NetworkManager {
                                     .map((line: string) => JSON.parse(line));
                             }
                         }
+                        if (entryName.includes('passkey')) {
+                            const content = entry.getData().toString('utf8');
+                            if (entryName.endsWith('.json')) {
+                                collectionsData.passkeys = JSON.parse(content);
+                            } else if (entryName.endsWith('.db')) {
+                                collectionsData.passkeys = content.split('\n')
+                                    .filter((line: string) => line.trim().length > 0)
+                                    .map((line: string) => JSON.parse(line));
+                            }
+                        }
                     }
 
                     if (Object.keys(collectionsData).length === 0) {
@@ -2970,6 +3119,9 @@ export default class NetworkManager {
                     }
                     if (collectionsData.protectedStructures && Array.isArray(collectionsData.protectedStructures)) {
                         await this.dataManager.importProtectedStructures(collectionsData.protectedStructures, mode);
+                    }
+                    if (collectionsData.passkeys && Array.isArray(collectionsData.passkeys)) {
+                        await this.dataManager.importPasskeys(collectionsData.passkeys, mode);
                     }
 
                     safeDeleteFile(uploadedFile.path);

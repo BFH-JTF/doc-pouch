@@ -155,6 +155,7 @@ export async function cleanupTestDatabase(dataManager: NeDbWrapper) {
     await dataManager.documents.remove({});
     await dataManager.structures.remove({});
     await dataManager.types.remove({});
+    await dataManager.passkeys.remove({});
 }
 
 export const authenticatedRequest = (server: Server, token: string) => {

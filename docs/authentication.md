@@ -7,6 +7,9 @@ DocPouch provides three authentication methods that share the same user database
 3. **API Keys** - Long-lived tokens for MCP clients and scripts
 
 All methods can coexist simultaneously. Clients choose based on their needs.
+On top of these, **passkeys (WebAuthn)** are available as an additional
+sign-in form factor for methods 1 and 2 — see the
+[Passkeys section](#passkeys-webauthn).
 
 ---
 
@@ -404,6 +407,85 @@ curl http://localhost:3030/.well-known/openid-configuration
 # Get JSON Web Key Set for token verification
 curl http://localhost:3030/oidc/jwks
 ```
+
+---
+
+## Passkeys (WebAuthn)
+
+Passkeys let users sign in with a platform authenticator (Touch ID, Windows
+Hello, a security key) **in addition to** their password. A passkey is an
+alternative sign-in form factor for the *same* account — not a second factor
+and never a replacement for the password. They work on both interactive login
+paths: the OIDC login page and the direct JWT login (bundled admin UI).
+
+### Enrolling passkeys
+
+Logged-in users manage their own passkeys in the admin UI under
+**Menu → Passkeys**: enroll (with a friendly name), rename, and delete.
+Enrollment requires a browser that supports WebAuthn in a secure context
+(HTTPS or `localhost`).
+
+### Signing in with a passkey
+
+- **OIDC login page:** a "Sign in with a passkey" button runs a discoverable
+  (usernameless) ceremony. A "use a passkey for a specific account" option
+  covers non-discoverable credentials by username. On any failure the page
+  falls back to the password form.
+- **JWT (bundled admin UI):** the login dialog offers the same button; a
+  successful ceremony is exchanged for the usual JWT session.
+
+### How it works
+
+1. The client fetches ceremony options from `POST /auth/passkey/authn/options`
+   (no authentication; optional `{username}` for the non-discoverable path).
+2. The browser performs the WebAuthn ceremony against the challenge.
+3. `POST /auth/passkey/authn/verify` verifies the assertion and returns a
+   **short-lived, single-purpose `loginToken`**.
+4. The client redeems the token: `POST /interaction/:uid` with
+   `__passkey_login` (OIDC flow) or `POST /users/login` with
+   `passkeyLoginToken` (JWT). Both responses are identical to a password
+   sign-in — downstream consumers cannot tell the difference.
+
+Challenges are bound to the issuing browser via an HMAC-signed HttpOnly
+cookie (same secret as the OIDC session cookies) and expire after
+`OIDC_PASSKEY_CHALLENGE_TTL` seconds. A replayed assertion or a stale
+signature counter is refused.
+
+### Management endpoints (authenticated)
+
+```bash
+# Start enrollment
+POST /auth/passkey/register/options
+# Complete enrollment
+POST /auth/passkey/register/verify   { "name": "Work Laptop", "attResp": { ... } }
+# List own passkeys
+GET  /auth/passkey/list
+# Rename / delete (own passkeys only)
+PATCH  /auth/passkey/:id   { "name": "New name" }
+DELETE /auth/passkey/:id
+```
+
+`GET /users/whoami` additionally reports the enrollment count as
+`passkeyCount`. Passkeys are included in `scope=all` database exports
+(`docpouch-passkeys.json` in ZIP exports) and re-imported with the usual
+`replace`/`add`/`skip` modes.
+
+### Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| `OIDC_PASSKEY_ENABLED` | `true` | Master switch. When disabled, every passkey endpoint answers `503`. |
+| `OIDC_PASSKEY_RP_ID` | hostname of `OIDC_ISSUER` | WebAuthn RP ID. Must be a registrable domain — IP addresses are rejected by browsers; set this explicitly when the issuer URL is not a hostname. |
+| `OIDC_PASSKEY_ORIGINS` | *(issuer origin)* | Extra trusted ceremony origins (comma-separated), e.g. when users reach the server under a different origin than `OIDC_ISSUER`. |
+| `OIDC_PASSKEY_RP_NAME` | `DocPouch` | Name shown in the browser's ceremony dialogs. |
+| `OIDC_PASSKEY_CHALLENGE_TTL` | `120` | Challenge validity in seconds. |
+| `OIDC_PASSKEY_LOGIN_TOKEN_TTL` | `120` | Lifetime of the single-purpose login token in seconds. |
+| `OIDC_PASSKEY_USER_VERIFICATION` | `preferred` | Whether the authenticator must verify the user (`required`/`preferred`/`discouraged`). |
+
+> **Note:** changing the server's public hostname invalidates enrolled
+> passkeys (credentials are bound to the RP ID); users fall back to their
+> passwords and can re-enroll. See `docs/roadmap_passkeys.md` for the full
+> design and security notes.
 
 ---
 
