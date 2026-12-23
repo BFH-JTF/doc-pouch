@@ -240,6 +240,19 @@ is not used by the bundled UI or the DocPouch clients.
 
 ## Getting Started with Docker
 
+### Image Tags
+
+Images are published to `ghcr.io/bfh-jtf/doc-pouch`:
+
+| Tag | Published for |
+|---|---|
+| `<version>`, `<major>.<minor>`, `latest` | Every release (cut automatically on each merge to `main`) |
+| `sha-<commit>` | Every build, pinned to the exact commit |
+| `<branch-name>` | Every push to a non-`main` branch (`/` becomes `-`, e.g. `feature-passkeys`) — pull a branch to test it without merging |
+| `main` | Manual `workflow_dispatch` runs on the default branch |
+
+Test servers can track the newest release with the `<major>.<minor>` tag (e.g. `2.1`) or test a branch directly with its branch-name tag.
+
 ### Using Docker Compose (Recommended)
 
 To run DocPouch using Docker Compose, create a `docker-compose.yml` file with the following content:
