@@ -4,6 +4,21 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+  push:
+    # Branch images let test servers pull any branch without merging:
+    # ghcr.io/bfh-jtf/doc-pouch:<branch-with-dashes> (e.g. a
+    # feature/passkeys branch becomes the feature-passkeys tag).
+    # Releases keep cutting the semver tags; main is excluded here to
+    # avoid double-building on the release commit.
+    branches-ignore:
+      - main
+    tags-ignore:
+      - '**'
+
+# A stream of pushes to the same test branch only builds the latest state.
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   REGISTRY: ghcr.io
@@ -35,7 +50,10 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ github.event_name == 'release' }}
             type=sha,format=short
+            type=ref,event=branch
+            type=ref,event=branch
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
