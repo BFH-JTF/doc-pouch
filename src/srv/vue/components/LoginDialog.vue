@@ -4,6 +4,7 @@ import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from 
 import DbPouchClient from "docpouch-client";
 import oidcBanner from '../assets/oidc-banner.jpg';
 import type {I_LoginResponse} from "docpouch-client";
+import {withCeremonyTimeout, describePasskeyError} from "./passkeyCeremony.js";
 
 const props = defineProps<{
   show: boolean;
@@ -51,9 +52,15 @@ async function handlePasskeyLogin() {
       errorMessage.value = 'No passkey is enrolled for your account. Sign in with your password and add one under Menu → Passkeys.';
       return;
     }
-    const assertion = await startAuthentication({
+    const assertion = await withCeremonyTimeout((signal) => startAuthentication({
       optionsJSON: options as PublicKeyCredentialRequestOptionsJSON,
-    });
+      // Forward the abort signal so a timeout actually closes the
+      // authenticator prompt instead of leaving it pending.
+      overrideGetOptions: (credentialRequestOptions) => ({
+        ...credentialRequestOptions,
+        signal,
+      }),
+    }));
     // Verifies the assertion and redeems the loginToken for the regular JWT
     // session in one call (same session state as a password login).
     let loginInfo = await props.apiClient.loginWithPasskey(assertion);
@@ -65,7 +72,7 @@ async function handlePasskeyLogin() {
     }
   } catch (error) {
     console.error('Passkey login error:', error);
-    errorMessage.value = 'Passkey sign-in was cancelled or failed. Please use your password or try again.';
+    errorMessage.value = describePasskeyError(error, 'Passkey sign-in was cancelled or failed. Please use your password or try again.');
   } finally {
     passkeyBusy.value = false;
   }

@@ -132,6 +132,7 @@ import { ref, watch, onMounted, computed } from 'vue';
 import { startRegistration, type PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
 import DbPouchClient from "docpouch-client";
 import type {I_PasskeySummary} from "docpouch-client";
+import {withCeremonyTimeout, describePasskeyError} from "./passkeyCeremony.js";
 
 const props = defineProps<{
   show: boolean;
@@ -202,7 +203,7 @@ function describeError(error: unknown, fallback: string): string {
         serverSupported.value = false;
         return 'Passkey support is disabled on this server.';
     }
-    return error instanceof Error && error.message ? error.message : fallback;
+    return describePasskeyError(error, fallback);
 }
 
 function formatDate(timestamp?: number): string {
@@ -233,9 +234,15 @@ async function enrollPasskey() {
   try {
     const name = newPasskeyName.value.trim();
     const optionsJSON = await props.apiClient.getPasskeyRegistrationOptions();
-    const attestation = await startRegistration({
+    const attestation = await withCeremonyTimeout((signal) => startRegistration({
       optionsJSON: optionsJSON as PublicKeyCredentialCreationOptionsJSON,
-    });
+      // Forward the abort signal so a timeout actually closes the
+      // authenticator prompt instead of leaving it pending.
+      overrideCreateOptions: (credentialCreationOptions) => ({
+        ...credentialCreationOptions,
+        signal,
+      }),
+    }));
     await props.apiClient.createPasskey(name, attestation);
     successMessage.value = `Passkey "${name}" was enrolled. You can now use it to sign in.`;
     newPasskeyName.value = '';
@@ -243,11 +250,7 @@ async function enrollPasskey() {
     emit('changed');
   } catch (error: any) {
     console.error('Passkey enrollment failed:', error);
-    if (error?.name === 'NotAllowedError') {
-        errorMessage.value = 'Passkey enrollment was cancelled.';
-    } else {
-        errorMessage.value = describeError(error, 'Passkey enrollment failed');
-    }
+    errorMessage.value = describeError(error, 'Passkey enrollment failed');
   } finally {
     isEnrolling.value = false;
   }
