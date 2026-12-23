@@ -1,3 +1,11 @@
+# [2.1.0](https://github.com/BFH-JTF/doc-pouch/compare/v2.0.3...v2.1.0) (2026-12-23)
+
+### Features
+
+* **passkeys:** admin UI enrollment and JWT-path sign-in ([a12aa15](https://github.com/BFH-JTF/doc-pouch/commit/a12aa157e649bb181911c60b57357e84c9c12ec6))
+* **passkeys:** server-side WebAuthn support for both login paths ([83c45f4](https://github.com/BFH-JTF/doc-pouch/commit/83c45f46c1041f4e714e1153fbc98f09eec1d339))
+* **passkeys:** use the published docpouch-client 1.5.0 passkey methods ([c3919a6](https://github.com/BFH-JTF/doc-pouch/commit/c3919a6ddd91d14fc2c867d347e4729871ae2a0f))
+
 ## [2.0.3](https://github.com/BFH-JTF/doc-pouch/compare/v2.0.2...v2.0.3) (2026-12-21)
 
 ### Bug Fixes
