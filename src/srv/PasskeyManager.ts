@@ -11,7 +11,8 @@ import {
 } from "@simplewebauthn/server";
 import {signHmacPayload, verifyHmacPayload} from "./PasskeyConfig.js";
 import type {IPasskeyConfig} from "./PasskeyConfig.js";
-import {apiRateLimiter, authRateLimiter, authIpRateLimiter} from "./rateLimiters.js";
+import {baseRateLimitOptions, apiRateLimiter, authIpRateLimiter} from "./rateLimiters.js";
+import {rateLimit} from "express-rate-limit";
 import path from "path";
 import fs from "fs";
 
@@ -156,6 +157,21 @@ export default class PasskeyManager {
     // ------------------------------------------------------------------
 
     public registerRoutes(expressApp: express.Application, authenticate: (req: Request, res: Response, next: NextFunction) => void): void {
+        // Dedicated budgets for the unauthenticated ceremony endpoints.
+        // They deliberately do NOT draw from the authRateLimiter (5/15m)
+        // that guards /users/login: the options endpoint is challenge
+        // preparation (no credential check) and a verify attempt is
+        // cryptographically infeasible to brute-force (256-bit credential
+        // IDs, single-use challenges, per-request signatures), so a
+        // legitimate user or tester must not lock passkey sign-in out for
+        // the whole IP after a handful of ceremonies (found in production
+        // testing: the shared budget 429'd the options call and masked the
+        // real failure). The limiters are constructed here at the route
+        // registration site so static analysis can trace them (see
+        // rateLimiters.baseRateLimitOptions).
+        const passkeyOptionsRateLimiter = rateLimit(baseRateLimitOptions(20, 'Too many passkey sign-in preparations, please try again later.'));
+        const passkeyVerifyRateLimiter = rateLimit(baseRateLimitOptions(15, 'Too many passkey sign-in attempts, please try again later.'));
+
         // Browser bundle for the OIDC login page. Cache aggressively: the
         // content is versioned with the server build.
         expressApp.get("/auth/passkey/client.js", apiRateLimiter, (_req: Request, res: Response) => {
@@ -327,7 +343,7 @@ export default class PasskeyManager {
 
         // ---------------- sign-in ceremony (unauthenticated) ----------------
 
-        expressApp.post("/auth/passkey/authn/options", authIpRateLimiter, authRateLimiter, async (req: Request, res: Response) => {
+        expressApp.post("/auth/passkey/authn/options", passkeyOptionsRateLimiter, async (req: Request, res: Response) => {
             if (!this.config.enabled) return this.disabled(res);
             try {
                 const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
@@ -368,7 +384,7 @@ export default class PasskeyManager {
             }
         });
 
-        expressApp.post("/auth/passkey/authn/verify", authIpRateLimiter, authRateLimiter, async (req: Request, res: Response) => {
+        expressApp.post("/auth/passkey/authn/verify", authIpRateLimiter, passkeyVerifyRateLimiter, async (req: Request, res: Response) => {
             if (!this.config.enabled) return this.disabled(res);
             const assertion = req.body?.assertion;
             if (!assertion || typeof assertion !== "object"
