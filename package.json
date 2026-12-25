@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@mdi/font": "^7.4.47",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@seald-io/nedb": "^4.1.2",
     "@simplewebauthn/browser": "^14.2.0",
     "@simplewebauthn/server": "^14.2.1",
@@ -45,7 +45,7 @@
     "proxy-addr": "^2.0.8",
     "semver": "^7.8.6",
     "socket.io": "^4.8.4",
-    "vue": "^3.5.47",
+    "vue": "^3.5.48",
     "vuetify": "^4.4.0",
     "winston": "^3.19.0",
     "yup": "^1.7.1"
