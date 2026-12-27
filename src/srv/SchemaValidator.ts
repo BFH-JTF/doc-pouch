@@ -163,24 +163,34 @@ export default class SchemaValidator {
             subType: number().required(),
         });
 
-        // Admin-managed OIDC applications. Clients are always public
-        // (token_endpoint_auth_method: 'none', PKCE); the server decides
-        // grant types/response types, so they are not user-supplied here.
-        // Redirect URI formats (https, or http on loopback) are checked
-        // separately in NetworkManager so the error message can name the
-        // offending URI.
+        // Admin-managed OIDC applications. Public clients (PKCE,
+        // token_endpoint_auth_method: 'none') are the default; confidential
+        // clients (client_secret_basic / client_secret_post) are opt-in —
+        // the server generates the secret, it is never user-supplied. The
+        // server decides grant types/response types, so they are not
+        // user-supplied here. Redirect URI formats (https, or http on
+        // loopback) are checked separately in NetworkManager so the error
+        // message can name the offending URI.
         this.oidcClientCreationSchema = object({
             clientId: string().optional().matches(/^[a-zA-Z0-9._~-]{6,64}$/, 'clientId must be 6-64 characters and only contain letters, digits, ".", "_", "~" and "-"'),
             clientName: string().optional().max(200),
             redirectUris: array().of(string().required()).min(1).required(),
             postLogoutRedirectUris: array().of(string().required()).optional(),
             allowOfflineAccess: boolean().optional(),
+            tokenEndpointAuthMethod: string().optional().oneOf(
+                ['none', 'client_secret_basic', 'client_secret_post'],
+                'tokenEndpointAuthMethod must be one of "none", "client_secret_basic" or "client_secret_post"',
+            ),
         });
 
         this.oidcClientUpdateSchema = object({
             clientName: string().optional().max(200),
             redirectUris: array().of(string().required()).min(1).optional(),
             postLogoutRedirectUris: array().of(string().required()).optional(),
+            tokenEndpointAuthMethod: string().optional().oneOf(
+                ['none', 'client_secret_basic', 'client_secret_post'],
+                'tokenEndpointAuthMethod must be one of "none", "client_secret_basic" or "client_secret_post"',
+            ),
         });
 
         this.oidcRegistrationTokenCreationSchema = object({

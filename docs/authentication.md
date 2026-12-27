@@ -254,7 +254,8 @@ curl -X POST http://localhost:3030/api/oidc-clients \
     "clientName": "My App",
     "redirectUris": ["http://localhost:8080/callback"],
     "postLogoutRedirectUris": ["http://localhost:8080/"],
-    "allowOfflineAccess": true
+    "allowOfflineAccess": true,
+    "tokenEndpointAuthMethod": "client_secret_basic"
   }'
 ```
 
@@ -263,6 +264,28 @@ curl -X POST http://localhost:3030/api/oidc-clients \
 revoke them (`DELETE /api/oidc-clients/{id}` — deleting a client revokes future sign-ins and its registration
 access token). Redirect URIs must use `https`, except on loopback hosts (`localhost`, `127.0.0.1`, `::1`), where
 plain `http` is accepted. All of these operations require administrator privileges.
+
+#### Public vs confidential clients
+
+`tokenEndpointAuthMethod` selects the client profile:
+
+| Value | Profile | Token endpoint authentication |
+|---|---|---|
+| `none` *(default)* | Public client | PKCE only, no secret |
+| `client_secret_basic` | Confidential | `client_id` + `client_secret` via HTTP Basic auth |
+| `client_secret_post` | Confidential | `client_id` + `client_secret` in the request body |
+
+Confidential clients suit server-side applications (e.g. Filebrowser, Grafana) that can keep a secret on the
+server; public clients suit SPAs and mobile apps. For confidential clients the server **generates** the
+`client_secret` and returns it **exactly once** in the `POST /api/oidc-clients` response (field
+`clientSecret`) — it is never readable again through the API, only rotatable:
+
+- `POST /api/oidc-clients/{id}/rotate-secret` issues a fresh secret (returned once) and invalidates the
+  previous one immediately. Public clients have no secret to rotate.
+- `PATCH /api/oidc-clients/{id}` accepts `tokenEndpointAuthMethod` to switch profiles: switching to a
+  confidential method mints a fresh secret (returned once), switching back to `none` clears the stored secret.
+- Listings (`GET /api/oidc-clients`, `GET /api/oidc-clients/{id}`) expose `tokenEndpointAuthMethod` but never
+  the secret.
 
 **Registration tokens (RFC 7591 initial access tokens).** Administrators can also mint and revoke registration
 tokens in the admin UI (`OIDC Applications → Registration Tokens`) or through the API:
@@ -365,10 +388,11 @@ const refreshResponse = await fetch('http://localhost:3030/oidc/token', {
 
 #### Refresh token rotation and reuse detection
 
-Refresh tokens issued by DocPouch's OIDC provider are **rotated on every use**: every successful
-`refresh_token` grant returns a new refresh token and the presented one is burned. Public clients (all DocPouch
-clients are public, `token_endpoint_auth_method: none`) always rotate (#141). Clients must replace their stored
-refresh token with the new one from each response.
+Refresh tokens issued by DocPouch's OIDC provider are **rotated**: every accepted `refresh_token` grant that
+rotates returns a new refresh token and the presented one is burned. Public clients (`token_endpoint_auth_method:
+none`) always rotate (#141). Confidential clients rotate once at least 70% of the refresh token's TTL has
+elapsed (an RTT-friendly heuristic; the total lifetime of a rotation chain is capped at one year). Clients must
+replace their stored refresh token with the new one from each response whenever one is returned.
 
 Replaying a rotated-out refresh token triggers **reuse detection**: the whole grant chain — including the
 replacement tokens — is revoked and the replay is rejected with `invalid_grant`. If a refresh token leaks, the

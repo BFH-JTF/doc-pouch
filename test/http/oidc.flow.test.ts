@@ -486,7 +486,8 @@ describe('OIDC Interactive Flow', () => {
 
     describe('Refresh token rotation and reuse detection (#141)', () => {
         // Server-side lock-in for #141: oidc-provider rotates refresh tokens
-        // on every use for public clients (every DocPouch client is public)
+        // on every use for public clients (the default DocPouch profile;
+        // confidential clients rotate once 70% of the TTL has elapsed)
         // and revokes the whole grant chain when a consumed refresh token is
         // replayed. The client library still persists the refresh token in
         // localStorage, so these tests pin the server's mitigation for the

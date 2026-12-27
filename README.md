@@ -734,6 +734,15 @@ and RPs that only decode the ID token both work; see [`docs/authentication.md`](
 exact shape. Requests still pass the user-facing consent screen, and admins can restrict the allowed scopes of
 any client afterwards.
 
+**Public vs confidential clients.** Clients are public by default (PKCE, no secret) — the right profile for
+SPAs and mobile apps. Server-side applications that require a shared secret (e.g. Filebrowser, Grafana) can be
+registered as **confidential** clients with `tokenEndpointAuthMethod: "client_secret_basic"` (HTTP Basic) or
+`"client_secret_post"` (form body). DocPouch generates the secret server-side and shows it exactly once;
+administrators can rotate it any time (`POST /api/oidc-clients/{id}/rotate-secret`), and the same PATCH field
+switches a client's profile. The `docpouch-client` library's `registerOidcClient` also accepts
+`client_secret_basic`/`client_secret_post` for dynamic registration, where the provider generates the secret
+like any RFC 7591 server would.
+
 ### Logout
 
 For **JWT authentication**, use:

@@ -327,6 +327,17 @@ function summarizeOidcClient(record: any) {
     };
 }
 
+/**
+ * Client auth methods that require a client secret (confidential clients).
+ * `none` clients are public and authenticate with PKCE only.
+ */
+const OIDC_SECRET_AUTH_METHODS = new Set(['client_secret_basic', 'client_secret_post']);
+
+/** Server-generated client secret — same entropy as the DCR secretFactory. */
+function generateClientSecret(): string {
+    return crypto.randomBytes(64).toString('base64url');
+}
+
 /** Response shape for the admin registration-token listing (value masked). */
 function summarizeRegistrationToken(record: any) {
     const token: string = record?.jti ?? record?._id ?? '';
@@ -2183,9 +2194,14 @@ export default class NetworkManager {
             }
         });
 
-        // Admin: manually register an OIDC client (public clients only —
-        // PKCE; token_endpoint_auth_method: 'none', the same profile every
-        // dynamically registered client gets).
+        // Admin: manually register an OIDC client. Public clients (PKCE,
+        // token_endpoint_auth_method: 'none') are the default and the same
+        // profile every dynamically registered client gets; confidential
+        // clients (client_secret_basic / client_secret_post) are opt-in for
+        // server-side relying parties that require a shared secret. The
+        // secret is generated server-side and returned exactly once, like
+        // minted registration tokens and API keys — it is never again
+        // readable through the API (only rotatable).
         this.expressApp.post("/api/oidc-clients", rateLimit(baseRateLimitOptions(30, 'Too many write requests, please try again later.')), this.authenticate, async (req, res) => {
             try {
                 const isAdmin = await this.dataManager.isAdmin(req.userid);
@@ -2213,6 +2229,10 @@ export default class NetworkManager {
                         return;
                     }
                 }
+
+                const tokenEndpointAuthMethod: string = (input as any).tokenEndpointAuthMethod ?? 'none';
+                const needsSecret = OIDC_SECRET_AUTH_METHODS.has(tokenEndpointAuthMethod);
+                const clientSecret = needsSecret ? generateClientSecret() : undefined;
 
                 const clientAdapter = new OidcAdapter('Client');
                 // A custom client_id is a convenience for deployments where
@@ -2248,7 +2268,8 @@ export default class NetworkManager {
                         ...(postLogoutRedirectUris?.length ? {post_logout_redirect_uris: postLogoutRedirectUris} : {}),
                         grant_types: ['authorization_code', 'refresh_token'],
                         response_types: ['code'],
-                        token_endpoint_auth_method: 'none',
+                        token_endpoint_auth_method: tokenEndpointAuthMethod,
+                        ...(clientSecret ? {client_secret: clientSecret, client_secret_expires_at: 0} : {}),
                         application_type: 'web',
                         require_auth_time: false,
                     });
@@ -2270,8 +2291,13 @@ export default class NetworkManager {
                     : 'openid profile email groups';
                 await clientAdapter.upsert(client.clientId, metadata, client.expiresAt);
 
-                this.logger.info(`Admin OIDC client created: ${client.clientId}`);
-                res.status(201).json(summarizeOidcClient(await clientAdapter.find(client.clientId)));
+                this.logger.info(`Admin OIDC client created: ${client.clientId} (auth method: ${tokenEndpointAuthMethod})`);
+                const record = await clientAdapter.find(client.clientId);
+                res.status(201).json({
+                    ...summarizeOidcClient(record),
+                    // Shown exactly once; rotatable but never readable again.
+                    ...(clientSecret ? {clientSecret} : {}),
+                });
             } catch (error: any) {
                 res.status(500).json({error: 'Internal server error'});
             }
@@ -2296,9 +2322,14 @@ export default class NetworkManager {
             }
         });
 
-        // Admin: update an OIDC client (name and redirect URI lists). URIs
-        // replace the stored lists entirely — consistent with how the
-        // first-party client URIs are normalized in /api/oidc-client-config.
+        // Admin: update an OIDC client (name, redirect URI lists, and the
+        // token endpoint auth method). URIs replace the stored lists
+        // entirely — consistent with how the first-party client URIs are
+        // normalized in /api/oidc-client-config. Switching a client to a
+        // confidential auth method generates a fresh client secret (returned
+        // exactly once); switching back to 'none' clears the secret. Secret
+        // rotation without changing the method happens through
+        // POST /api/oidc-clients/:clientId/rotate-secret.
         this.expressApp.patch("/api/oidc-clients/:clientId", rateLimit(baseRateLimitOptions(30, 'Too many write requests, please try again later.')), this.authenticate, async (req, res) => {
             try {
                 const isAdmin = await this.dataManager.isAdmin(req.userid);
@@ -2326,6 +2357,7 @@ export default class NetworkManager {
                 const clientName: string | undefined = (input as any).clientName;
                 const redirectUris: string[] | undefined = (input as any).redirectUris;
                 const postLogoutRedirectUris: string[] | undefined = (input as any).postLogoutRedirectUris;
+                const tokenEndpointAuthMethod: string | undefined = (input as any).tokenEndpointAuthMethod;
                 if (redirectUris) {
                     const uriError = validateOidcUriList(redirectUris);
                     if (uriError) {
@@ -2351,9 +2383,76 @@ export default class NetworkManager {
                 if (postLogoutRedirectUris !== undefined) {
                     updated.post_logout_redirect_uris = postLogoutRedirectUris;
                 }
+
+                // Auth-method switch: same value is a no-op (rotation has its
+                // own endpoint); a new confidential method mints a fresh
+                // secret, 'none' clears any stored secret.
+                let rotatedSecret: string | undefined;
+                if (tokenEndpointAuthMethod !== undefined && tokenEndpointAuthMethod !== existing.token_endpoint_auth_method) {
+                    if (OIDC_SECRET_AUTH_METHODS.has(tokenEndpointAuthMethod)) {
+                        rotatedSecret = generateClientSecret();
+                        updated.token_endpoint_auth_method = tokenEndpointAuthMethod;
+                        updated.client_secret = rotatedSecret;
+                        updated.client_secret_expires_at = 0;
+                    } else {
+                        updated.token_endpoint_auth_method = 'none';
+                        delete updated.client_secret;
+                        delete updated.client_secret_expires_at;
+                    }
+                }
+
                 await clientAdapter.upsert(existing.client_id, updated, existing.expiresAt);
 
-                res.status(200).json(summarizeOidcClient(await clientAdapter.find(existing.client_id)));
+                if (rotatedSecret) {
+                    this.logger.info(`Admin OIDC client auth method changed to ${tokenEndpointAuthMethod}: ${existing.client_id} (new client secret issued)`);
+                }
+                res.status(200).json({
+                    ...summarizeOidcClient(await clientAdapter.find(existing.client_id)),
+                    ...(rotatedSecret ? {clientSecret: rotatedSecret} : {}),
+                });
+            } catch (error: any) {
+                res.status(500).json({error: 'Internal server error'});
+            }
+        });
+
+        // Admin: rotate the client secret of a confidential client. The new
+        // secret is returned exactly once; the previous secret stops working
+        // immediately. Public clients (token_endpoint_auth_method: 'none')
+        // have no secret to rotate.
+        this.expressApp.post("/api/oidc-clients/:clientId/rotate-secret", rateLimit(baseRateLimitOptions(30, 'Too many write requests, please try again later.')), this.authenticate, async (req, res) => {
+            try {
+                const isAdmin = await this.dataManager.isAdmin(req.userid);
+                if (!isAdmin) {
+                    res.status(403).json({error: "Not authorized"});
+                    return;
+                }
+                const clientAdapter = new OidcAdapter('Client');
+                const existing = await clientAdapter.find(req.params.clientId as string);
+                if (!existing) {
+                    res.status(404).json({error: "OIDC client not found"});
+                    return;
+                }
+                if (existing.client_id === 'docpouch-admin-ui') {
+                    res.status(400).json({error: "The built-in admin UI client is managed through environment configuration and cannot be modified here"});
+                    return;
+                }
+                if (!OIDC_SECRET_AUTH_METHODS.has(existing.token_endpoint_auth_method)) {
+                    res.status(400).json({error: "This client is public (PKCE) and has no client secret to rotate"});
+                    return;
+                }
+
+                const rotatedSecret = generateClientSecret();
+                const updated: Record<string, unknown> = {...existing};
+                updated.client_secret = rotatedSecret;
+                updated.client_secret_expires_at = 0;
+                await clientAdapter.upsert(existing.client_id, updated, existing.expiresAt);
+
+                this.logger.info(`Admin OIDC client secret rotated: ${existing.client_id}`);
+                res.status(200).json({
+                    ...summarizeOidcClient(await clientAdapter.find(existing.client_id)),
+                    // Shown exactly once; rotatable but never readable again.
+                    clientSecret: rotatedSecret,
+                });
             } catch (error: any) {
                 res.status(500).json({error: 'Internal server error'});
             }
