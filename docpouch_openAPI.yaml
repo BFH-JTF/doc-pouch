@@ -2640,17 +2640,26 @@ components:
 
     OidcUserInfo:
       type: object
-      description: "OIDC UserInfo claims. `name` and `email` are only present when the matching scope was granted; `groups` is only present when the `groups` scope was granted (then always an array; empty means no memberships). DocPouch never emits its internal document-sharing `group`/`department` values here."
+      description: "OIDC UserInfo claims. Scope-mapped claims are also duplicated into the ID token. `profile`-scoped: `name`/`preferred_username`/`updated_at`; `email`-scoped: `email`/`email_verified`; `groups` only when the `groups` scope was granted (then always an array; empty means no memberships). DocPouch never emits its internal document-sharing `group`/`department` values here."
       properties:
         sub:
           type: string
           description: "Subject identifier (user ID). Always present."
         name:
           type: string
-          description: "User display name. Present when the `profile` scope was granted."
+          description: "Login username. Present when the `profile` scope was granted."
+        preferred_username:
+          type: string
+          description: "Login username (de-facto claim consumed by most relying parties). Identical to `name`, since DocPouch has no separate display-name field. Present when the `profile` scope was granted."
+        updated_at:
+          type: integer
+          description: "Last modification time of the user record in UNIX seconds. Present when the `profile` scope was granted and the record has been modified since record timestamps were introduced."
         email:
           type: string
           description: "User email address. Present when the `email` scope was granted."
+        email_verified:
+          type: boolean
+          description: "Always true when an email address is issued: DocPouch enforces mailbox reachability at user-creation time. Present when the `email` scope was granted."
         groups:
           type: array
           items:

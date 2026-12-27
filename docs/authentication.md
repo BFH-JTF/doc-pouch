@@ -530,13 +530,20 @@ DELETE /auth/passkey/:id
 | Scope            | Description                                       |
 |------------------|---------------------------------------------------|
 | `openid`         | OpenID Connect authentication (required for OIDC) |
-| `profile`        | Include `name` in the user info claims            |
-| `email`          | Include `email` in the user info claims           |
+| `profile`        | Include `name`, `preferred_username` and `updated_at` in the claims |
+| `email`          | Include `email` and `email_verified` in the claims |
 | `offline_access` | Issue refresh tokens                              |
 | `groups`         | Include the user's group memberships in the claims |
 
-The `sub` claim is always included in user info responses regardless of scope. The `profile` and `email` scopes control
-whether `name` and `email` are included in the `/oidc/userinfo` user info endpoint response.
+The `sub` claim is always included in token and user info responses regardless of scope. The `profile` and `email`
+scopes control whether the matching claims are issued. `preferred_username` carries the login username (DocPouch has
+no separate display-name field, so `name` and `preferred_username` are identical), and `updated_at` is the last
+modification time of the user record (UNIX seconds; omitted for users untouched since record timestamps were
+introduced). `email_verified` is always `true` when an email address is issued: DocPouch enforces mailbox
+reachability at user-creation time (account creation rolls back when the generated password cannot be delivered).
+
+Scope-mapped claims are served twice — by the `/oidc/userinfo` endpoint **and** duplicated into the ID token
+(`conformIdTokenClaims: false`), so relying parties that only decode the ID token work out of the box.
 
 #### The `groups` scope
 
@@ -544,10 +551,9 @@ Users have two kinds of group data. The **document-sharing** fields (`group` wit
 read shared documents *inside* DocPouch and are **never** exposed to relying parties. The **RP-facing memberships**
 (`oidcGroups`) are a separate, admin-managed list of free-form labels published through the `groups` claim.
 
-When a client requests the `groups` scope and the user approves it (consent screen), `/oidc/userinfo` returns the
-claim alongside `sub` (DocPouch keeps oidc-provider's `conformIdTokenClaims` default, so scope-mapped claims are
-delivered via userinfo, exactly like `name`/`email` — RPs can also pull the claim into the ID token with an
-explicit `claims` request parameter):
+When a client requests the `groups` scope and the user approves it (consent screen), the claim is returned by
+`/oidc/userinfo` alongside `sub` and duplicated into the ID token (see above), just like `name`/`email` —
+RPs can rely on the claim being available in both places:
 
 ```json
 {

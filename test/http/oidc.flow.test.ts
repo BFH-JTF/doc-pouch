@@ -250,11 +250,14 @@ describe('OIDC Interactive Flow', () => {
             expect(userinfoRes.body).toHaveProperty('sub');
             // #150: the granted `profile`/`email` scopes must translate into
             // actual claims. oidc-provider does not map scopes to claims on
-            // its own; the provider configuration maps `profile` -> `name`
-            // and `email` -> `email`, which findAccount() then supplies from
+            // its own; the provider configuration maps `profile` ->
+            // name/preferred_username/updated_at and `email` ->
+            // email/email_verified, which findAccount() then supplies from
             // the user record.
             expect(userinfoRes.body.name).toBe('user');
+            expect(userinfoRes.body.preferred_username).toBe('user');
             expect(userinfoRes.body.email).toBe('user@example.com');
+            expect(userinfoRes.body.email_verified).toBe(true);
         });
 
         test('invalid credentials redirect back to the login page with an error', async () => {

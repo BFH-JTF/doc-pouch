@@ -792,11 +792,29 @@ export default class NetworkManager {
             // claims on its own; without this mapping account.claims() below
             // is never asked for `name`/`email` and userinfo carried only
             // `sub` even when `profile`/`email` were granted. The account
-            // already supplies both claims for the matching scopes.
-            // email_verified is deliberately not mapped: DocPouch has no
-            // email-verification concept, so the claim would be advertised
-            // via discovery but never issued.
-            claims: {profile: ['name'], email: ['email'], groups: ['groups']},
+            // already supplies all claims below for the matching scopes.
+            //
+            // email_verified is emitted as true: mailbox reachability is
+            // enforced at user-creation time (creation rolls back when the
+            // generated password cannot be delivered), which is the closest
+            // thing to verification DocPouch has.
+            //
+            // updated_at is the record timestamp stamped by the users store
+            // (NeDB timestampData) and is omitted for users that have not
+            // been touched since timestamps were introduced.
+            claims: {
+                profile: ['name', 'preferred_username', 'updated_at'],
+                email: ['email', 'email_verified'],
+                groups: ['groups']
+            },
+            // Claims for granted scopes are served twice: from the userinfo
+            // endpoint and duplicated into the id_token. Panva's default
+            // (conformIdTokenClaims: true) puts them in userinfo only, which
+            // trips relying parties that parse the id_token directly (the
+            // Core spec allows either); many widely deployed RPs (e.g.
+            // Grafana's legacy setup) only look at the id_token, so
+            // wide compatibility wins here.
+            conformIdTokenClaims: false,
             findAccount: async (ctx, sub, token) => {
                 const user = await (this as any).dataManager.getUserByID(sub);
                 if (!user) return undefined;
@@ -807,10 +825,19 @@ export default class NetworkManager {
                         if (scope) {
                             const scopes = scope.split(' ');
                             if (scopes.includes('profile')) {
+                                // `name` and `preferred_username` carry the
+                                // login username: DocPouch has no separate
+                                // display-name field, so the login name is
+                                // the best value for both claims.
                                 result.name = (user as any).name;
+                                result.preferred_username = (user as any).name;
+                                if ((user as any).updatedAt) {
+                                    result.updated_at = Math.floor(new Date((user as any).updatedAt).getTime() / 1000);
+                                }
                             }
                             if (scopes.includes('email') && (user as any).email) {
                                 result.email = (user as any).email;
+                                result.email_verified = true;
                             }
                             // RP-facing group memberships (`groups` scope).
                             // Deliberately separate from the document-sharing

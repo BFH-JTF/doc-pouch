@@ -99,7 +99,8 @@ export default class NeDbWrapper {
         if (options.inMemoryOnly) {
             this.logger.info("Using in-memory database");
             this.users = new CustomStore(undefined,
-                "System Users", "Collection of documents describing system users - handle with care")
+                "System Users", "Collection of documents describing system users - handle with care",
+                {timestampData: true})
             this.users.datastore.setAutocompactionInterval(1000 * 60 * 5);
             this.structures = new CustomStore(undefined,
                 "Data Structures", "Collection of documents describing data structures")
@@ -130,7 +131,8 @@ export default class NeDbWrapper {
                 this.filenamePrefix = "docpouch-"
             this.logger.info(`Using database files in ${this.dbPath}/${this.filenamePrefix}users.db, ${this.dbPath}/${this.filenamePrefix}structures.db, ${this.dbPath}/${this.filenamePrefix}documents.db, ${this.dbPath}/${this.filenamePrefix}types.db, ${this.dbPath}/${this.filenamePrefix}apikeys.db`)
             this.users = new CustomStore(`${this.dbPath}/${this.filenamePrefix}users.db`,
-                "System Users", "Collection of documents describing system users - handle with care")
+                "System Users", "Collection of documents describing system users - handle with care",
+                {timestampData: true})
             this.users.datastore.setAutocompactionInterval(1000 * 60 * 5);
             this.structures = new CustomStore(`${this.dbPath}/${this.filenamePrefix}structures.db`,
                 "Data Structures", "Collection of documents describing data structures")
@@ -1725,11 +1727,20 @@ class CustomStore {
     name: string;
     description: string;
 
-    constructor(filename: string | undefined, name: string, description: string) {
-        if (!filename)
-            this.datastore = new (Nedb as any)({inMemoryOnly: true, autoload: true});
-        else
-            this.datastore = new (Nedb as any)({filename: filename, autoload: true});
+    constructor(filename: string | undefined, name: string, description: string, options: {timestampData?: boolean} = {}) {
+        const nedbOptions: Record<string, unknown> = {autoload: true};
+        if (!filename) {
+            nedbOptions.inMemoryOnly = true;
+        } else {
+            nedbOptions.filename = filename;
+        }
+        // NeDB stamps createdAt/updatedAt on insert (only when the document
+        // does not carry them, so imports keep their original timestamps)
+        // and refreshes updatedAt on every update while preserving createdAt.
+        if (options.timestampData) {
+            nedbOptions.timestampData = true;
+        }
+        this.datastore = new (Nedb as any)(nedbOptions);
         this.name = name;
         this.description = description;
     }
