@@ -76,7 +76,6 @@
     "semantic-release": "^26.0.3",
     "socket.io-client": "^4.8.4",
     "supertest": "^7.3.2",
-    "ts-jest": "^29.4.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vue-tsc": "^3.4.5"

@@ -1,4 +1,6 @@
-FROM node:22.22.2-alpine AS build
+FROM node:22.22.2-slim AS build
+# (TS 7 ships its tsc as a native binary without a musl variant, so the
+# build stage can no longer be alpine.)
 
 WORKDIR /app
 
