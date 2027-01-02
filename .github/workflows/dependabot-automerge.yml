@@ -31,7 +31,7 @@ jobs:
           UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
         run: |
           manual=false
-          for pkg in nodemailer oidc-provider vuetify multer vite; do
+          for pkg in nodemailer oidc-provider vuetify multer vite typescript; do
             if echo "$NAMES" | grep -qi "$pkg"; then
               manual=true
               echo "manual-review package detected: $pkg"
