@@ -1,3 +1,10 @@
+# [2.2.0](https://github.com/BFH-JTF/doc-pouch/compare/v2.1.1...v2.2.0) (2027-01-02)
+
+### Features
+
+* **oidc:** confidential clients in the admin surface (client secret generation, rotation, auth-method switch) ([51e1f80](https://github.com/BFH-JTF/doc-pouch/commit/51e1f80e68d2c80493008f463a965b11613558e3))
+* **oidc:** emit preferred_username, email_verified, updated_at and duplicate claims into the id_token ([af928c7](https://github.com/BFH-JTF/doc-pouch/commit/af928c75ee7d5cf1e6e9dd298d5df416c6461f55))
+
 ## [2.1.1](https://github.com/BFH-JTF/doc-pouch/compare/v2.1.0...v2.1.1) (2026-12-23)
 
 ### Bug Fixes
