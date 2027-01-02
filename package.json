@@ -28,7 +28,7 @@
     "@seald-io/nedb": "^4.1.2",
     "@simplewebauthn/browser": "^14.2.0",
     "@simplewebauthn/server": "^14.2.1",
-    "@types/nodemailer": "^8.0.1",
+    "@types/nodemailer": "^8.0.2",
     "adm-zip": "^0.7.2",
     "archiver": "^8.0.0",
     "bcrypt": "^6.0.0",
