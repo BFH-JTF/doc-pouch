@@ -726,9 +726,22 @@ After registration you can also read, update, and delete the registration via th
 `client.getOidcClient(...)`, `client.updateOidcClient(...)`, and `client.deleteOidcClient(...)` methods.
 
 Newly registered clients may request the scopes `openid profile email groups` (plus `offline_access` where the
-registration allows it). The `groups` scope carries the user's RP-facing group memberships as a `groups` claim;
-see [`docs/authentication.md`](docs/authentication.md) for the exact shape. Requests still pass the user-facing
-consent screen, and admins can restrict the allowed scopes of any client afterwards.
+registration allows it). The `profile` scope issues `name`, `preferred_username` (the login username — the claim
+most relying parties map to their username field) and `updated_at`; the `email` scope issues `email` and
+`email_verified`. The `groups` scope carries the user's RP-facing group memberships as a `groups` claim.
+Scope-mapped claims are served by `/oidc/userinfo` and duplicated into the ID token, so standard OIDC libraries
+and RPs that only decode the ID token both work; see [`docs/authentication.md`](docs/authentication.md) for the
+exact shape. Requests still pass the user-facing consent screen, and admins can restrict the allowed scopes of
+any client afterwards.
+
+**Public vs confidential clients.** Clients are public by default (PKCE, no secret) — the right profile for
+SPAs and mobile apps. Server-side applications that require a shared secret (e.g. Filebrowser, Grafana) can be
+registered as **confidential** clients with `tokenEndpointAuthMethod: "client_secret_basic"` (HTTP Basic) or
+`"client_secret_post"` (form body). DocPouch generates the secret server-side and shows it exactly once;
+administrators can rotate it any time (`POST /api/oidc-clients/{id}/rotate-secret`), and the same PATCH field
+switches a client's profile. The `docpouch-client` library's `registerOidcClient` also accepts
+`client_secret_basic`/`client_secret_post` for dynamic registration, where the provider generates the secret
+like any RFC 7591 server would.
 
 ### Logout
 
@@ -758,7 +771,7 @@ end_session URL yourself. The full flow is documented in [`docs/authentication.m
 - **Token refresh**: Automatic when `Date.now() >= tokenExpiry - 60s`.
 - **Auth method**: `client.getAuthMethod()` returns `'jwt' | 'oidc' | 'none'`.
 - **Check auth**: `client.isAuthenticated()` checks token validity based on method.
-- **Supported scopes**: `openid`, `profile`, `email`, `offline_access`.
+- **Supported scopes**: `openid`, `profile`, `email`, `offline_access` (plus the DocPouch extension `groups`).
 - **Discovery**: `GET /.well-known/openid-configuration` and `GET /oidc/jwks`.
 - **Reverse proxy**: The OIDC provider is configured with `proxy: true`, so it works correctly behind nginx /
   Caddy / Traefik. The effective client IP (used for rate limiting and forwarded-host validation) is resolved

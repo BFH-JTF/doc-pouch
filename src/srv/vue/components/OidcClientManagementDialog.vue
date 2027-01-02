@@ -66,6 +66,10 @@
                     <v-icon class="mr-1" size="small">mdi-identifier</v-icon>
                     {{ client.clientId }}
                   </span>
+                  <v-chip :color="client.tokenEndpointAuthMethod === 'none' ? 'default' : 'warning'"
+                          class="mr-3" size="x-small" variant="flat">
+                    {{ client.tokenEndpointAuthMethod === 'none' ? 'Public (PKCE)' : 'Confidential' }}
+                  </v-chip>
                   <span v-if="client.createdAt">
                     <v-icon class="mr-1" size="small">mdi-clock-outline</v-icon>
                     Registered {{ formatDate(client.createdAt) }}
@@ -82,6 +86,9 @@
                   </div>
                 </div>
                 <template v-slot:append>
+                  <v-btn v-if="!client.builtin && client.tokenEndpointAuthMethod && client.tokenEndpointAuthMethod !== 'none'"
+                         color="warning" icon="mdi-key-change" size="small" title="Rotate client secret"
+                         variant="text" @click="rotateClientSecret(client)"></v-btn>
                   <v-btn v-if="!client.builtin" color="primary" icon="mdi-pencil" size="small"
                          variant="text" @click="openEditClient(client)"></v-btn>
                   <v-btn v-if="!client.builtin" color="error" icon="mdi-delete" size="small"
@@ -201,7 +208,18 @@
                   variant="outlined"
               ></v-textarea>
             </v-col>
-            <v-col v-if="!editingClient" cols="12">
+            <v-col cols="12" sm="6">
+              <v-select
+                  v-model="clientFormData.tokenEndpointAuthMethod"
+                  :items="authMethodOptions"
+                  density="compact"
+                  hint="Public clients use PKCE only. Confidential clients authenticate with a server-generated secret (shown once)."
+                  label="Authentication method"
+                  persistent-hint
+                  variant="outlined"
+              ></v-select>
+            </v-col>
+            <v-col v-if="!editingClient" cols="12" sm="6">
               <v-switch
                   v-model="clientFormData.allowOfflineAccess"
                   color="primary"
@@ -279,6 +297,24 @@
             ></v-text-field>
           </v-alert>
         </div>
+
+        <!-- Shown exactly once: generated client secret -->
+        <div v-if="mintedSecret" class="mt-4">
+          <v-alert type="warning" variant="tonal">
+            <strong>Copy this client secret now!</strong> You will not be able to see it again.
+            Hand it to the application operator together with the client ID
+            <code>{{ secretClientId }}</code>. Rotate it any time from the application list.
+            <v-text-field
+                v-model="mintedSecret"
+                append-inner-icon="mdi-content-copy"
+                class="mt-2"
+                density="compact"
+                readonly
+                variant="outlined"
+                @click:append-inner="copyMintedSecret"
+            ></v-text-field>
+          </v-alert>
+        </div>
       </v-card-text>
 
       <v-card-actions>
@@ -298,6 +334,7 @@ interface I_OidcClientListItem {
   clientName: string;
   redirectUris: string[];
   postLogoutRedirectUris: string[];
+  tokenEndpointAuthMethod?: string;
   allowedScopes?: string;
   createdAt?: number;
   builtin: boolean;
@@ -334,12 +371,13 @@ const clientFormValid = ref(false);
 const clientFormVisible = ref(false);
 const clientFormLoading = ref(false);
 const editingClient = ref<I_OidcClientListItem | null>(null);
-const clientFormData = ref<{clientId: string, clientName: string, redirectUris: string, postLogoutRedirectUris: string, allowOfflineAccess: boolean}>({
+const clientFormData = ref<{clientId: string, clientName: string, redirectUris: string, postLogoutRedirectUris: string, allowOfflineAccess: boolean, tokenEndpointAuthMethod: string}>({
   clientId: '',
   clientName: '',
   redirectUris: '',
   postLogoutRedirectUris: '',
   allowOfflineAccess: false,
+  tokenEndpointAuthMethod: 'none',
 });
 
 const tokenForm = ref();
@@ -348,6 +386,8 @@ const tokenFormVisible = ref(false);
 const tokenFormLoading = ref(false);
 const tokenFormData = ref<{label: string, expirySelection: string}>({label: '', expirySelection: 'never'});
 const mintedToken = ref<string | null>(null);
+const mintedSecret = ref<string | null>(null);
+const secretClientId = ref('');
 
 const expiryOptions = [
   {title: 'Never expires', value: 'never'},
@@ -355,6 +395,12 @@ const expiryOptions = [
   {title: '90 days', value: '90'},
   {title: '180 days', value: '180'},
   {title: '365 days', value: '365'},
+];
+
+const authMethodOptions = [
+  {title: 'Public (PKCE, no secret)', value: 'none'},
+  {title: 'Confidential — HTTP Basic (client_secret_basic)', value: 'client_secret_basic'},
+  {title: 'Confidential — POST body (client_secret_post)', value: 'client_secret_post'},
 ];
 
 watch(() => props.show, (newValue) => {
@@ -374,6 +420,8 @@ function resetForms() {
   errorMessage.value = '';
   successMessage.value = '';
   mintedToken.value = null;
+  mintedSecret.value = null;
+  secretClientId.value = '';
   cancelClientForm();
   cancelTokenForm();
 }
@@ -414,6 +462,7 @@ async function createClient() {
           ? linesOf(clientFormData.value.postLogoutRedirectUris)
           : undefined,
       allowOfflineAccess: clientFormData.value.allowOfflineAccess || undefined,
+      tokenEndpointAuthMethod: clientFormData.value.tokenEndpointAuthMethod,
     };
     const response = await fetch('/api/oidc-clients', {
       method: 'POST',
@@ -429,6 +478,8 @@ async function createClient() {
       throw new Error(error.error || 'Failed to register application');
     }
 
+    const result = await response.json();
+    showClientSecret(result);
     successMessage.value = 'Application registered';
     cancelClientForm();
     await loadClients();
@@ -456,6 +507,9 @@ async function updateClient() {
     if (linesOf(clientFormData.value.postLogoutRedirectUris).length) {
       payload.postLogoutRedirectUris = linesOf(clientFormData.value.postLogoutRedirectUris);
     }
+    if (clientFormData.value.tokenEndpointAuthMethod !== (editingClient.value.tokenEndpointAuthMethod ?? 'none')) {
+      payload.tokenEndpointAuthMethod = clientFormData.value.tokenEndpointAuthMethod;
+    }
     const response = await fetch(`/api/oidc-clients/${encodeURIComponent(editingClient.value.clientId)}`, {
       method: 'PATCH',
       headers: {
@@ -470,6 +524,8 @@ async function updateClient() {
       throw new Error(error.error || 'Failed to update application');
     }
 
+    const result = await response.json();
+    showClientSecret(result);
     successMessage.value = 'Application updated';
     cancelClientForm();
     await loadClients();
@@ -486,10 +542,11 @@ async function updateClient() {
 
 function openCreateClient() {
   editingClient.value = null;
-  clientFormData.value = {clientId: '', clientName: '', redirectUris: '', postLogoutRedirectUris: '', allowOfflineAccess: false};
+  clientFormData.value = {clientId: '', clientName: '', redirectUris: '', postLogoutRedirectUris: '', allowOfflineAccess: false, tokenEndpointAuthMethod: 'none'};
   clientFormVisible.value = true;
   tokenFormVisible.value = false;
   mintedToken.value = null;
+  mintedSecret.value = null;
 }
 
 function openEditClient(client: I_OidcClientListItem) {
@@ -500,16 +557,18 @@ function openEditClient(client: I_OidcClientListItem) {
     redirectUris: client.redirectUris.join('\n'),
     postLogoutRedirectUris: client.postLogoutRedirectUris.join('\n'),
     allowOfflineAccess: false,
+    tokenEndpointAuthMethod: client.tokenEndpointAuthMethod ?? 'none',
   };
   clientFormVisible.value = true;
   tokenFormVisible.value = false;
   mintedToken.value = null;
+  mintedSecret.value = null;
 }
 
 function cancelClientForm() {
   editingClient.value = null;
   clientFormVisible.value = false;
-  clientFormData.value = {clientId: '', clientName: '', redirectUris: '', postLogoutRedirectUris: '', allowOfflineAccess: false};
+  clientFormData.value = {clientId: '', clientName: '', redirectUris: '', postLogoutRedirectUris: '', allowOfflineAccess: false, tokenEndpointAuthMethod: 'none'};
   clientFormLoading.value = false;
 }
 
@@ -566,6 +625,7 @@ function openCreateToken() {
   tokenFormVisible.value = true;
   clientFormVisible.value = false;
   mintedToken.value = null;
+  mintedSecret.value = null;
 }
 
 function cancelTokenForm() {
@@ -638,6 +698,44 @@ async function revokeToken(token: I_RegistrationTokenListItem) {
 function copyMintedToken() {
   if (mintedToken.value) {
     navigator.clipboard.writeText(mintedToken.value);
+  }
+}
+
+/** Displays a one-time client secret from a create/update/rotate response. */
+function showClientSecret(result: any) {
+  if (result?.clientSecret) {
+    mintedSecret.value = result.clientSecret;
+    secretClientId.value = result.clientId || '';
+  }
+}
+
+async function rotateClientSecret(client: I_OidcClientListItem) {
+  if (!confirm(`Rotate the client secret of '${client.clientName || client.clientId}'? The previous secret stops working immediately.`)) return;
+
+  errorMessage.value = '';
+  try {
+    const response = await fetch(`/api/oidc-clients/${encodeURIComponent(client.clientId)}/rotate-secret`, {
+      method: 'POST',
+      headers: {'Authorization': `Bearer ${props.apiClient.getToken()}`}
+    });
+
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || 'Failed to rotate client secret');
+    }
+
+    const result = await response.json();
+    showClientSecret(result);
+    await loadClients();
+  } catch (error: any) {
+    errorMessage.value = error.message || 'Failed to rotate client secret';
+    console.error('Error rotating client secret:', error);
+  }
+}
+
+function copyMintedSecret() {
+  if (mintedSecret.value) {
+    navigator.clipboard.writeText(mintedSecret.value);
   }
 }
 

@@ -250,11 +250,14 @@ describe('OIDC Interactive Flow', () => {
             expect(userinfoRes.body).toHaveProperty('sub');
             // #150: the granted `profile`/`email` scopes must translate into
             // actual claims. oidc-provider does not map scopes to claims on
-            // its own; the provider configuration maps `profile` -> `name`
-            // and `email` -> `email`, which findAccount() then supplies from
+            // its own; the provider configuration maps `profile` ->
+            // name/preferred_username/updated_at and `email` ->
+            // email/email_verified, which findAccount() then supplies from
             // the user record.
             expect(userinfoRes.body.name).toBe('user');
+            expect(userinfoRes.body.preferred_username).toBe('user');
             expect(userinfoRes.body.email).toBe('user@example.com');
+            expect(userinfoRes.body.email_verified).toBe(true);
         });
 
         test('invalid credentials redirect back to the login page with an error', async () => {
@@ -483,7 +486,8 @@ describe('OIDC Interactive Flow', () => {
 
     describe('Refresh token rotation and reuse detection (#141)', () => {
         // Server-side lock-in for #141: oidc-provider rotates refresh tokens
-        // on every use for public clients (every DocPouch client is public)
+        // on every use for public clients (the default DocPouch profile;
+        // confidential clients rotate once 70% of the TTL has elapsed)
         // and revokes the whole grant chain when a consumed refresh token is
         // replayed. The client library still persists the refresh token in
         // localStorage, so these tests pin the server's mitigation for the

@@ -79,10 +79,9 @@ async function startAuthorization(agent: SuperAgentTest, clientId: string, scope
 // Full interactive round for the dynamic client: login, consent (Allow),
 // code exchange. Returns the token endpoint response body.
 //
-// DocPouch keeps oidc-provider's conformIdTokenClaims default: scope-mapped
-// claims (sub/name/email/groups) are therefore returned by /oidc/userinfo;
-// the ID token carries the openid-scope claims. The tests assert the
-// userinfo contract.
+// The provider is configured with conformIdTokenClaims: false, so scope-
+// mapped claims (sub/name/email/groups/...) are served twice: by
+// /oidc/userinfo and duplicated into the ID token. Tests assert both.
 async function runFlow(
     agent: SuperAgentTest,
     clientId: string,
@@ -181,7 +180,7 @@ describe('OIDC groups scope (RP-facing group memberships)', () => {
     });
 
     describe('claim emission', () => {
-        test('groups scope granted: memberships appear in userinfo, not in the id_token', async () => {
+        test('groups scope granted: memberships appear in userinfo and the id_token', async () => {
             await dataManager.updateUser(regularUser._id as string, {
                 oidcGroups: ['toolchain-editors', 'lab-data-users'],
             } as any);
@@ -192,11 +191,11 @@ describe('OIDC groups scope (RP-facing group memberships)', () => {
                 password: 'userpassword',
             });
 
-            // conformIdTokenClaims default: the ID token carries only the
-            // openid-mapped claims; scope-mapped claims live at userinfo.
+            // conformIdTokenClaims: false: the claims for granted scopes are
+            // served both at userinfo and in the id_token.
             const idClaims = decodeJwt(tokens.id_token);
             expect(idClaims.sub).toBe(regularUser?._id);
-            expect(idClaims.groups).toBeUndefined();
+            expect(idClaims.groups).toEqual(['toolchain-editors', 'lab-data-users']);
 
             const userinfoRes = await agent
                 .get('/oidc/userinfo')
@@ -204,6 +203,56 @@ describe('OIDC groups scope (RP-facing group memberships)', () => {
             expect(userinfoRes.status).toBe(200);
             expect(userinfoRes.body.sub).toBe(regularUser?._id);
             expect(userinfoRes.body.groups).toEqual(['toolchain-editors', 'lab-data-users']);
+        });
+
+        test('profile and email scopes emit the standard claims (userinfo and id_token)', async () => {
+            const agent = request.agent(server);
+            const tokens = await runFlow(agent, thirdPartyClientId, 'openid profile email', {
+                name: 'user',
+                password: 'userpassword',
+            });
+
+            const idClaims = decodeJwt(tokens.id_token);
+            const userinfoRes = await agent
+                .get('/oidc/userinfo')
+                .set('Authorization', `Bearer ${tokens.access_token}`);
+            expect(userinfoRes.status).toBe(200);
+
+            for (const claims of [idClaims, userinfoRes.body]) {
+                // The login username is DocPouch's only name concept, so it
+                // feeds both `name` and `preferred_username`.
+                expect(claims.name).toBe('user');
+                expect(claims.preferred_username).toBe('user');
+                expect(claims.email).toBe('user@example.com');
+                // Mailbox reachability is enforced at user creation, so the
+                // address is emitted as verified.
+                expect(claims.email_verified).toBe(true);
+                // The users store stamps updatedAt on every create/update;
+                // the claim mirrors it as a UNIX-seconds number.
+                expect(typeof claims.updated_at).toBe('number');
+                expect(claims.updated_at).toBeGreaterThan(0);
+            }
+        });
+
+        test('profile scope granted without email scope: email claims are absent', async () => {
+            const agent = request.agent(server);
+            const tokens = await runFlow(agent, thirdPartyClientId, 'openid profile', {
+                name: 'user',
+                password: 'userpassword',
+            });
+
+            const idClaims = decodeJwt(tokens.id_token);
+            const userinfoRes = await agent
+                .get('/oidc/userinfo')
+                .set('Authorization', `Bearer ${tokens.access_token}`);
+            expect(userinfoRes.status).toBe(200);
+
+            expect(idClaims.preferred_username).toBe('user');
+            expect(userinfoRes.body.preferred_username).toBe('user');
+            expect(idClaims.email).toBeUndefined();
+            expect(idClaims.email_verified).toBeUndefined();
+            expect(userinfoRes.body.email).toBeUndefined();
+            expect(userinfoRes.body.email_verified).toBeUndefined();
         });
 
         test('groups scope not requested: no groups claim on userinfo', async () => {

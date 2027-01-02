@@ -68,6 +68,20 @@ describe('OIDC Discovery and Config API', () => {
             expect(response.body.scopes_supported).toEqual(
                 expect.arrayContaining(['openid', 'profile', 'email', 'offline_access'])
             );
+            // Discovery must advertise every claim the provider can issue
+            // for the mapped scopes, including the de-facto compatibility
+            // claims (preferred_username, email_verified, updated_at).
+            expect(response.body.claims_supported).toEqual(
+                expect.arrayContaining([
+                    'sub',
+                    'name',
+                    'preferred_username',
+                    'updated_at',
+                    'email',
+                    'email_verified',
+                    'groups',
+                ])
+            );
         });
     });
 

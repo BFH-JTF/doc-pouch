@@ -1189,7 +1189,10 @@ paths:
       summary: Admin - Register an OIDC client manually
       description: |
         Register an OIDC client (redirect callbacks) without dynamic registration.
-        Clients are always public (PKCE, token_endpoint_auth_method: none).
+        Clients are public by default (PKCE, token_endpoint_auth_method: none); confidential
+        clients (client_secret_basic / client_secret_post) are opt-in and receive a
+        server-generated client secret that is returned exactly once in the response
+        (field clientSecret) and never again readable — only rotatable.
         Redirect URIs must use https, except on loopback hosts (localhost, 127.0.0.1, ::1).
       tags:
         - openid connect
@@ -1204,11 +1207,11 @@ paths:
               $ref: "#/components/schemas/OidcClientCreate"
       responses:
         201:
-          description: "Client registered"
+          description: "Client registered (includes clientSecret exactly once for confidential clients)"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/OidcAdminClient"
+                $ref: "#/components/schemas/OidcAdminClientCreateResponse"
         400:
           description: "Invalid payload (schema validation or URI policy violation)"
         409:
@@ -1246,8 +1249,11 @@ paths:
     patch:
       summary: Admin - Update an OIDC client
       description: |
-        Rename a client and/or replace its redirect and post-logout redirect URI lists.
-        URIs are replaced entirely (admin only). The built-in docpouch-admin-ui client cannot be modified.
+        Rename a client and/or replace its redirect and post-logout redirect URI lists, and/or
+        switch its token endpoint auth method. URIs are replaced entirely (admin only). Switching
+        to a confidential auth method mints a fresh client secret (returned exactly once in the
+        response); switching back to none clears the stored secret. The built-in
+        docpouch-admin-ui client cannot be modified.
       tags:
         - openid connect
       security:
@@ -1268,11 +1274,11 @@ paths:
               $ref: "#/components/schemas/OidcClientUpdate"
       responses:
         200:
-          description: "Client updated"
+          description: "Client updated (includes clientSecret exactly once when the switch minted one)"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/OidcAdminClient"
+                $ref: "#/components/schemas/OidcAdminClientCreateResponse"
         400:
           description: "Invalid payload or protected built-in client"
         404:
@@ -1299,6 +1305,40 @@ paths:
           description: "Client deleted"
         400:
           description: "Protected built-in client (docpouch-admin-ui)"
+        404:
+          description: "OIDC client not found"
+        403:
+          description: "Not authorized (admin only)"
+
+  /api/oidc-clients/{clientId}/rotate-secret:
+    post:
+      summary: Admin - Rotate a confidential client's secret
+      description: |
+        Issue a fresh client secret for a confidential client (token_endpoint_auth_method
+        client_secret_basic or client_secret_post). The new secret is returned exactly once in
+        the response (field clientSecret) and never again readable; the previous secret stops
+        working immediately. Public clients (token_endpoint_auth_method: none) have no secret
+        to rotate.
+      tags:
+        - openid connect
+      security:
+        - adminAuth: [ ]
+      parameters:
+        - in: path
+          name: clientId
+          required: true
+          schema:
+            type: string
+          description: "The client identifier"
+      responses:
+        200:
+          description: "Secret rotated (includes the new clientSecret exactly once)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OidcAdminClientCreateResponse"
+        400:
+          description: "Public client (no secret to rotate) or protected built-in client"
         404:
           description: "OIDC client not found"
         403:
@@ -2249,7 +2289,11 @@ components:
           description: "Registered post-logout redirect URIs"
         tokenEndpointAuthMethod:
           type: string
-          description: "Token endpoint auth method (always 'none' for DocPouch public clients)"
+          enum:
+            - none
+            - client_secret_basic
+            - client_secret_post
+          description: "Token endpoint auth method: 'none' (public, PKCE) or a confidential method with a server-generated secret"
           example: "none"
         allowedScopes:
           type: string
@@ -2268,6 +2312,18 @@ components:
         - redirectUris
         - postLogoutRedirectUris
         - builtin
+
+    OidcAdminClientCreateResponse:
+      type: object
+      description: "Admin client response including a one-time clientSecret. The secret only appears in POST /api/oidc-clients responses, in PATCH responses that switched the auth method to a confidential one, and in rotate-secret responses — it is never readable again afterwards."
+      allOf:
+        - $ref: "#/components/schemas/OidcAdminClient"
+        - type: object
+          properties:
+            clientSecret:
+              type: string
+              description: "Server-generated client secret, shown exactly once (only for confidential clients)"
+              example: "8JmZ1a2b3c4d5e6f7g8h9i0j-kLmNoPqRsTuVwXyZ"
 
     OidcClientCreate:
       type: object
@@ -2299,6 +2355,14 @@ components:
         allowOfflineAccess:
           type: boolean
           description: "When true, the client may request refresh tokens (offline_access). Newly created clients can request the scopes `openid profile email groups` (plus `offline_access` with this flag); admins can adjust the allowed scopes later."
+        tokenEndpointAuthMethod:
+          type: string
+          enum:
+            - none
+            - client_secret_basic
+            - client_secret_post
+          default: none
+          description: "Client profile: 'none' = public (PKCE, no secret, default); client_secret_basic / client_secret_post = confidential. Secrets are generated server-side and returned exactly once."
       required:
         - redirectUris
 
@@ -2323,6 +2387,13 @@ components:
             type: string
             format: uri
           description: "Replaces the post-logout redirect URI list entirely"
+        tokenEndpointAuthMethod:
+          type: string
+          enum:
+            - none
+            - client_secret_basic
+            - client_secret_post
+          description: "Switch the client profile. Switching to a confidential method mints a fresh secret (returned exactly once); switching to 'none' clears the stored secret. Unchanged values are a no-op — use rotate-secret for rotation."
 
     OidcRegistrationTokenListItem:
       type: object
@@ -2640,17 +2711,26 @@ components:
 
     OidcUserInfo:
       type: object
-      description: "OIDC UserInfo claims. `name` and `email` are only present when the matching scope was granted; `groups` is only present when the `groups` scope was granted (then always an array; empty means no memberships). DocPouch never emits its internal document-sharing `group`/`department` values here."
+      description: "OIDC UserInfo claims. Scope-mapped claims are also duplicated into the ID token. `profile`-scoped: `name`/`preferred_username`/`updated_at`; `email`-scoped: `email`/`email_verified`; `groups` only when the `groups` scope was granted (then always an array; empty means no memberships). DocPouch never emits its internal document-sharing `group`/`department` values here."
       properties:
         sub:
           type: string
           description: "Subject identifier (user ID). Always present."
         name:
           type: string
-          description: "User display name. Present when the `profile` scope was granted."
+          description: "Login username. Present when the `profile` scope was granted."
+        preferred_username:
+          type: string
+          description: "Login username (de-facto claim consumed by most relying parties). Identical to `name`, since DocPouch has no separate display-name field. Present when the `profile` scope was granted."
+        updated_at:
+          type: integer
+          description: "Last modification time of the user record in UNIX seconds. Present when the `profile` scope was granted and the record has been modified since record timestamps were introduced."
         email:
           type: string
           description: "User email address. Present when the `email` scope was granted."
+        email_verified:
+          type: boolean
+          description: "Always true when an email address is issued: DocPouch enforces mailbox reachability at user-creation time. Present when the `email` scope was granted."
         groups:
           type: array
           items:
