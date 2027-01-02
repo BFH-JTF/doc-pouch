@@ -1,17 +1,19 @@
 export default {
-    preset: 'ts-jest',
     testEnvironment: 'node',
 
     // Treat TS files as ESM for Jest runtime
     extensionsToTreatAsEsm: ['.ts', '.tsx'],
 
     transform: {
-        // move ts-jest options here (no globals deprecation warning)
+        // Babel strips TS types (TypeScript 7 has no JS compiler API for
+        // ts-jest); type checking happens via `tsc` at build time.
         '^.+\\.(ts|tsx)$': [
-            'ts-jest',
+            'babel-jest',
             {
-                useESM: true,
-                tsconfig: './tsconfig.test.json',
+                presets: [
+                    ['@babel/preset-env', { targets: { node: 'current' }, modules: false }],
+                    '@babel/preset-typescript',
+                ],
             },
         ],
         '^.+\\.(js|jsx)$': 'babel-jest',
