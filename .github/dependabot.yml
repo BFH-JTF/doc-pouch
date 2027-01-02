@@ -12,6 +12,8 @@ updates:
         update-types:
           - "minor"
           - "patch"
+        exclude-patterns:
+          - "typescript"
       runtime-minor-patch:
         applies-to: version-updates
         dependency-type: "production"
